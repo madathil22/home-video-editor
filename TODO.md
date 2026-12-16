@@ -19,6 +19,11 @@
 - [ ] **Polished one-click Windows Installer (NSIS)**:
   - Builds on the existing `nsis` bundle in `src-tauri/tauri.conf.json` and `.github/workflows/release.yml` (`Home Video Editor_<version>_x64-setup.exe` with `ffmpeg`/`ffprobe` bundled — zero manual setup).
   - Add Desktop & Start Menu shortcuts, `.hveproj` file association (double-click a saved project to open the app), updated Neon Studio app icon, and SmartScreen notes (plus optional Authenticode signing later).
+- [ ] **macOS Installer (`.dmg`) & Apple VideoToolbox support**:
+  - Enable `dmg` bundle target + `.icns` icon in `src-tauri/tauri.conf.json` and add a `macos-latest` build job in `.github/workflows/release.yml` (Apple Silicon `aarch64-apple-darwin`, optionally universal) producing `.dmg` + `.app.tar.gz`/`.sig` updater artifacts.
+  - Add `tools/fetch-ffmpeg.sh` to download and bundle macOS `ffmpeg`/`ffprobe` sidecars into `src-tauri/binaries/`.
+  - Add Apple **VideoToolbox** hardware encoding (`h264_videotoolbox` / `hevc_videotoolbox`) in `src-tauri/src/ffmpeg/caps.rs` and `filtergraph.rs` so Mac exports are hardware-accelerated instead of CPU-bound.
+  - Include Gatekeeper open instructions (and optional Apple Developer ID signing + notarization later).
 - [ ] **Electron-style automatic in-app updates from GitHub Releases**:
   - Supported natively in Tauri v2 via `tauri-plugin-updater` + `tauri-plugin-process` (downloads in the background, verifies cryptographic signature, silently updates NSIS install, and relaunches).
   - Generate Tauri signing keypair (`TAURI_SIGNING_PRIVATE_KEY` in GitHub Secrets, public key in `src-tauri/tauri.conf.json`), set `bundle.createUpdaterArtifacts: true`, and configure `.github/workflows/release.yml` to publish `latest.json` + `.sig` on every `v*` tag.
