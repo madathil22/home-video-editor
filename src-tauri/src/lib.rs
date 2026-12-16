@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod ffmpeg;
 pub mod project;
+pub mod updater;
 
 use ffmpeg::export::ExportState;
 use ffmpeg::proxy::ProxyQueue;
@@ -15,6 +16,7 @@ pub fn run() {
         .manage(ExportState::default())
         .manage(ProxyQueue::default())
         .manage(commands::CapsCache::default())
+        .manage(commands::StartupProject::from_env())
         .invoke_handler(tauri::generate_handler![
             commands::detect_capabilities,
             commands::probe_media,
@@ -30,6 +32,10 @@ pub fn run() {
             commands::clear_proxy_cache,
             commands::missing_media,
             commands::proxy_concurrency,
+            commands::get_startup_project,
+            commands::check_for_update,
+            commands::download_and_install_update,
+            commands::restart_app,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

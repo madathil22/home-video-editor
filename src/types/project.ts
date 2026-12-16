@@ -105,6 +105,8 @@ export interface Capabilities {
   ffmpegVersion: string;
   nvencH264: boolean;
   nvencHevc: boolean;
+  videotoolboxH264: boolean;
+  videotoolboxHevc: boolean;
   bRefMode: boolean;
   nvencError: string | null;
   transitions: string[];

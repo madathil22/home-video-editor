@@ -158,6 +158,21 @@ pub async fn ensure_proxy(
                 .iter()
                 .map(|s| s.to_string()),
             );
+        } else if caps.videotoolbox_h264 {
+            args.extend(
+                [
+                    "-c:v",
+                    "h264_videotoolbox",
+                    "-b:v",
+                    "3M",
+                    "-allow_sw",
+                    "1",
+                    "-prio_speed",
+                    "1",
+                ]
+                .iter()
+                .map(|s| s.to_string()),
+            );
         } else {
             args.extend(
                 ["-c:v", "libx264", "-preset", "veryfast", "-crf", "28"]

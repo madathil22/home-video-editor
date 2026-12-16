@@ -13,36 +13,68 @@ pub struct Capabilities {
     /// was compiled against.
     pub nvenc_h264: bool,
     pub nvenc_hevc: bool,
+    /// Apple VideoToolbox hardware encoders (macOS).
+    #[serde(default)]
+    pub videotoolbox_h264: bool,
+    #[serde(default)]
+    pub videotoolbox_hevc: bool,
     /// `-b_ref_mode middle` requires Turing-generation NVENC or newer.
     pub b_ref_mode: bool,
-    /// Populated when NVENC is unavailable, so the UI can explain why instead of
-    /// silently producing slow CPU exports.
+    /// Populated when hardware encoding is unavailable, so the UI can explain
+    /// why instead of silently producing slow CPU exports.
     pub nvenc_error: Option<String>,
     pub transitions: Vec<String>,
 }
 
+/// Which encoder backend `Capabilities::video_encoder` will select.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoEncoderKind {
+    Nvenc,
+    VideoToolbox,
+    Software,
+}
+
 impl Capabilities {
     /// The encoder to actually use for a given codec preference.
+    /// Prefers NVIDIA NVENC, then Apple VideoToolbox, then software (`libx264`/`libx265`).
     pub fn video_encoder(&self, prefer_hevc: bool) -> &'static str {
         if prefer_hevc {
             if self.nvenc_hevc {
                 "hevc_nvenc"
+            } else if self.videotoolbox_hevc {
+                "hevc_videotoolbox"
             } else {
                 "libx265"
             }
         } else if self.nvenc_h264 {
             "h264_nvenc"
+        } else if self.videotoolbox_h264 {
+            "h264_videotoolbox"
         } else {
             "libx264"
         }
     }
 
-    pub fn uses_hardware(&self, prefer_hevc: bool) -> bool {
+    pub fn encoder_kind(&self, prefer_hevc: bool) -> VideoEncoderKind {
         if prefer_hevc {
-            self.nvenc_hevc
+            if self.nvenc_hevc {
+                VideoEncoderKind::Nvenc
+            } else if self.videotoolbox_hevc {
+                VideoEncoderKind::VideoToolbox
+            } else {
+                VideoEncoderKind::Software
+            }
+        } else if self.nvenc_h264 {
+            VideoEncoderKind::Nvenc
+        } else if self.videotoolbox_h264 {
+            VideoEncoderKind::VideoToolbox
         } else {
-            self.nvenc_h264
+            VideoEncoderKind::Software
         }
+    }
+
+    pub fn uses_hardware(&self, prefer_hevc: bool) -> bool {
+        self.encoder_kind(prefer_hevc) != VideoEncoderKind::Software
     }
 }
 
@@ -126,17 +158,29 @@ pub async fn detect(app: &AppHandle) -> Capabilities {
         ..Default::default()
     };
 
-    match trial_encode(app, "h264_nvenc", &[]).await {
-        Ok(()) => caps.nvenc_h264 = true,
-        Err(e) => caps.nvenc_error = Some(e),
+    #[cfg(target_os = "macos")]
+    {
+        match trial_encode(app, "h264_videotoolbox", &[]).await {
+            Ok(()) => caps.videotoolbox_h264 = true,
+            Err(e) => caps.nvenc_error = Some(e),
+        }
+        caps.videotoolbox_hevc = trial_encode(app, "hevc_videotoolbox", &[]).await.is_ok();
     }
 
-    caps.nvenc_hevc = trial_encode(app, "hevc_nvenc", &[]).await.is_ok();
+    #[cfg(not(target_os = "macos"))]
+    {
+        match trial_encode(app, "h264_nvenc", &[]).await {
+            Ok(()) => caps.nvenc_h264 = true,
+            Err(e) => caps.nvenc_error = Some(e),
+        }
 
-    if caps.nvenc_h264 {
-        caps.b_ref_mode = trial_encode(app, "h264_nvenc", &["-bf", "3", "-b_ref_mode", "middle"])
-            .await
-            .is_ok();
+        caps.nvenc_hevc = trial_encode(app, "hevc_nvenc", &[]).await.is_ok();
+
+        if caps.nvenc_h264 {
+            caps.b_ref_mode = trial_encode(app, "h264_nvenc", &["-bf", "3", "-b_ref_mode", "middle"])
+                .await
+                .is_ok();
+        }
     }
 
     if let Ok(help) = capture_ok(
@@ -206,6 +250,53 @@ xfade AVOptions:
         };
         assert_eq!(caps.video_encoder(false), "h264_nvenc");
         assert_eq!(caps.video_encoder(true), "hevc_nvenc");
+        assert_eq!(caps.encoder_kind(false), VideoEncoderKind::Nvenc);
+        assert_eq!(caps.encoder_kind(true), VideoEncoderKind::Nvenc);
         assert!(caps.uses_hardware(false));
+        assert!(caps.uses_hardware(true));
+    }
+
+    #[test]
+    fn selects_videotoolbox_when_available_without_nvenc() {
+        let caps = Capabilities {
+            videotoolbox_h264: true,
+            videotoolbox_hevc: true,
+            ..Default::default()
+        };
+        assert_eq!(caps.video_encoder(false), "h264_videotoolbox");
+        assert_eq!(caps.video_encoder(true), "hevc_videotoolbox");
+        assert_eq!(caps.encoder_kind(false), VideoEncoderKind::VideoToolbox);
+        assert_eq!(caps.encoder_kind(true), VideoEncoderKind::VideoToolbox);
+        assert!(caps.uses_hardware(false));
+        assert!(caps.uses_hardware(true));
+    }
+
+    #[test]
+    fn videotoolbox_h264_only_falls_back_to_libx265_for_hevc() {
+        let caps = Capabilities {
+            videotoolbox_h264: true,
+            videotoolbox_hevc: false,
+            ..Default::default()
+        };
+        assert_eq!(caps.video_encoder(false), "h264_videotoolbox");
+        assert!(caps.uses_hardware(false));
+        assert_eq!(caps.video_encoder(true), "libx265");
+        assert!(!caps.uses_hardware(true));
+    }
+
+    #[test]
+    fn capabilities_deserializes_without_videotoolbox_fields() {
+        let json = r#"{
+            "ffmpegVersion": "8.1.4",
+            "nvencH264": true,
+            "nvencHevc": false,
+            "bRefMode": true,
+            "nvencError": null,
+            "transitions": ["fade"]
+        }"#;
+        let parsed: Capabilities = serde_json::from_str(json).unwrap();
+        assert!(parsed.nvenc_h264);
+        assert!(!parsed.videotoolbox_h264);
+        assert!(!parsed.videotoolbox_hevc);
     }
 }

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import * as ipc from "@/lib/ipc";
+import { checkForUpdate, type UpdateInfo } from "@/lib/updater";
 import { useEditor } from "@/state/projectStore";
 import { buildProxies, importPaths, isAudioFile } from "@/lib/import";
 import MediaBin from "@/components/MediaBin";
@@ -10,6 +11,7 @@ import Timeline from "@/components/Timeline/Timeline";
 import PreviewPlayer from "@/components/Preview/PreviewPlayer";
 import Inspector from "@/components/Inspector/Inspector";
 import ExportDialog from "@/components/ExportDialog";
+import UpdateBanner from "@/components/UpdateBanner";
 import {
   AlertCircleIcon,
   ClapperSparkIcon,
@@ -17,6 +19,7 @@ import {
   FilmIcon,
   FolderOpenIcon,
   RedoIcon,
+  RefreshCwIcon,
   RocketIcon,
   SaveIcon,
   SparklesIcon,
@@ -37,15 +40,74 @@ export default function App() {
   const dismissToast = useEditor((s) => s.dismissToast);
   const [dropping, setDropping] = useState(false);
   const [showExport, setShowExport] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const startupHandledRef = useRef(false);
+
+  const openProjectFromPath = useCallback(
+    async (path: string) => {
+      try {
+        const project = await ipc.loadProjectFile(path);
+        store.getState().loadProject(project, path);
+
+        const missing = await ipc.missingMedia(project);
+        if (missing.length > 0) {
+          store
+            .getState()
+            .showToast("error", `${missing.length} source file(s) could not be found.`);
+        }
+        // Cached proxies make this instant; anything missing gets rebuilt.
+        void buildProxies(project.media);
+      } catch (e) {
+        store.getState().showToast("error", `Could not open that project: ${e}`);
+      }
+    },
+    [store]
+  );
+
+  const runUpdateCheck = useCallback(
+    async (manual: boolean) => {
+      if (checkingUpdate) return;
+      setCheckingUpdate(true);
+      try {
+        const res = await checkForUpdate();
+        if (res.status === "available" && res.update) {
+          setAvailableUpdate(res.update);
+          if (manual) {
+            store
+              .getState()
+              .showToast("info", `Version v${res.update.version} is available.`);
+          }
+        } else if (manual) {
+          store
+            .getState()
+            .showToast(
+              res.status === "offline" ? "error" : "info",
+              res.message ?? `You are on the latest version (v${res.currentVersion}).`
+            );
+        }
+      } catch {
+        if (manual) {
+          store
+            .getState()
+            .showToast("error", "Could not check for updates — please try again later.");
+        }
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [checkingUpdate, store]
+  );
 
   // --- startup -------------------------------------------------------------
   useEffect(() => {
     void store.getState().refreshResolved();
     ipc
       .detectCapabilities()
-      .then((caps) => {
-        store.getState().setCaps(caps);
-        if (!caps.nvencH264 && caps.nvencError) {
+      .then((detected) => {
+        store.getState().setCaps(detected);
+        const hasHw = detected.nvencH264 || detected.videotoolboxH264;
+        if (!hasHw && detected.nvencError) {
           store
             .getState()
             .showToast("info", "GPU encoding is unavailable — exports will use the CPU.");
@@ -54,7 +116,29 @@ export default function App() {
       .catch((e) =>
         store.getState().showToast("error", `Could not start the media engine: ${e}`)
       );
-  }, [store]);
+
+    if (!startupHandledRef.current) {
+      startupHandledRef.current = true;
+      // Open a `.hveproj` file if the user double-clicked one to launch the app.
+      void ipc
+        .getStartupProject()
+        .then((startupPath) => {
+          if (startupPath) {
+            void openProjectFromPath(startupPath);
+          }
+        })
+        .catch(() => {});
+
+      // Quiet background check on launch; silently ignored when offline.
+      void checkForUpdate()
+        .then((res) => {
+          if (res.status === "available" && res.update) {
+            setAvailableUpdate(res.update);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [store, openProjectFromPath]);
 
   useEffect(() => {
     if (!toast) return;
@@ -91,22 +175,8 @@ export default function App() {
       filters: [{ name: "Home Video project", extensions: ["hveproj"] }],
     });
     if (typeof path !== "string") return;
-    try {
-      const project = await ipc.loadProjectFile(path);
-      store.getState().loadProject(project, path);
-
-      const missing = await ipc.missingMedia(project);
-      if (missing.length > 0) {
-        store
-          .getState()
-          .showToast("error", `${missing.length} source file(s) could not be found.`);
-      }
-      // Cached proxies make this instant; anything missing gets rebuilt.
-      void buildProxies(project.media);
-    } catch (e) {
-      store.getState().showToast("error", `Could not open that project: ${e}`);
-    }
-  }, [store]);
+    await openProjectFromPath(path);
+  }, [openProjectFromPath]);
 
   // --- drag and drop -------------------------------------------------------
   useEffect(() => {
@@ -116,6 +186,11 @@ export default function App() {
       } else if (event.payload.type === "drop") {
         setDropping(false);
         const paths = event.payload.paths ?? [];
+        const projectFile = paths.find((p) => p.toLowerCase().endsWith(".hveproj"));
+        if (projectFile) {
+          void openProjectFromPath(projectFile);
+          return;
+        }
         const audio = paths.filter((p) => isAudioFile(p));
         const rest = paths.filter((p) => !isAudioFile(p));
         if (rest.length > 0) void importPaths(rest);
@@ -143,7 +218,7 @@ export default function App() {
     return () => {
       void promise.then((unlisten) => unlisten());
     };
-  }, [store]);
+  }, [store, openProjectFromPath]);
 
   // --- keyboard ------------------------------------------------------------
   useEffect(() => {
@@ -276,20 +351,43 @@ export default function App() {
         {caps && (
           <div
             className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium ${
-              caps.nvencH264
+              caps.nvencH264 || caps.videotoolboxH264
                 ? "bg-emerald-500/10 border-emerald-400/30 text-emerald-300"
                 : "bg-amber-500/10 border-amber-400/30 text-amber-300"
             }`}
             title={
               caps.nvencH264
                 ? "NVIDIA NVENC hardware acceleration ready"
-                : caps.nvencError ?? "Hardware encoder unavailable — using CPU"
+                : caps.videotoolboxH264
+                  ? "Apple VideoToolbox hardware acceleration ready"
+                  : caps.nvencError ?? "Hardware encoder unavailable — using CPU"
             }
           >
             <CpuChipIcon className="w-3.5 h-3.5" />
-            <span>{caps.nvencH264 ? "NVENC GPU" : "CPU Mode"}</span>
+            <span>
+              {caps.nvencH264
+                ? "NVENC GPU"
+                : caps.videotoolboxH264
+                  ? "VideoToolbox GPU"
+                  : "CPU Mode"}
+            </span>
           </div>
         )}
+
+        <button
+          type="button"
+          className="btn-ghost text-xs"
+          onClick={() => void runUpdateCheck(true)}
+          disabled={checkingUpdate}
+          title="Check for app updates"
+        >
+          <RefreshCwIcon
+            className={`w-3.5 h-3.5 text-slate-400 ${checkingUpdate ? "animate-spin text-cyan-400" : ""}`}
+          />
+          <span className="hidden lg:inline">
+            {checkingUpdate ? "Checking…" : "Updates"}
+          </span>
+        </button>
 
         <div className="flex items-center bg-panelAlt/70 border border-edge rounded-lg p-0.5">
           <button
@@ -340,6 +438,13 @@ export default function App() {
 
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-cyan-400/45 to-violet-500/45" />
       </header>
+
+      {availableUpdate && (
+        <UpdateBanner
+          update={availableUpdate}
+          onDismiss={() => setAvailableUpdate(null)}
+        />
+      )}
 
       <div className="flex-1 flex min-h-0">
         <div className="w-64 shrink-0 border-r border-edge bg-panel/70">

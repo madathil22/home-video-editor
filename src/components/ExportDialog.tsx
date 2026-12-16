@@ -150,7 +150,12 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   }, [resolved.clips.length, settings.outputPath]);
 
   const busy = phase === "running";
-  const isHw = plan ? plan.hardware : Boolean(caps?.nvencH264);
+  const isHw = plan
+    ? plan.hardware
+    : Boolean(caps?.nvencH264 || caps?.videotoolboxH264);
+  const isVideoToolbox = plan
+    ? plan.encoder.includes("videotoolbox")
+    : Boolean(!caps?.nvencH264 && caps?.videotoolboxH264);
 
   const presetCards: {
     id: ExportPreset;
@@ -161,19 +166,31 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
     {
       id: "fast",
       title: "Fast",
-      subtitle: isHw ? "p4 · Quickest" : "veryfast · Quickest",
+      subtitle: isVideoToolbox
+        ? "VT speed · Quickest"
+        : isHw
+          ? "p4 · Quickest"
+          : "veryfast · Quickest",
       icon: <ZapIcon className="w-4 h-4 text-cyan-400" />,
     },
     {
       id: "balanced",
       title: "Balanced",
-      subtitle: isHw ? "p4 HQ · Recommended" : "fast · Recommended",
+      subtitle: isVideoToolbox
+        ? "VT balanced · Recommended"
+        : isHw
+          ? "p4 HQ · Recommended"
+          : "fast · Recommended",
       icon: <GaugeIcon className="w-4 h-4 text-sky-400" />,
     },
     {
       id: "quality",
       title: "High quality",
-      subtitle: isHw ? "p6 HQ · Maximum" : "medium · Maximum",
+      subtitle: isVideoToolbox
+        ? "VT lookahead · Maximum"
+        : isHw
+          ? "p6 HQ · Maximum"
+          : "medium · Maximum",
       icon: <CrownIcon className="w-4 h-4 text-violet-400" />,
     },
   ];
@@ -311,7 +328,10 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
                 onChange={(e) => patch({ codec: e.target.value as "h264" | "hevc" })}
               >
                 <option value="h264">H.264 — plays everywhere</option>
-                <option value="hevc" disabled={caps ? !caps.nvencHevc : false}>
+                <option
+                  value="hevc"
+                  disabled={caps ? !caps.nvencHevc && !caps.videotoolboxHevc : false}
+                >
                   HEVC — smaller file
                 </option>
               </select>

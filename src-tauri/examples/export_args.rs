@@ -32,6 +32,7 @@ fn main() {
     let output = args.get(1).cloned().unwrap_or_else(|| "out.mp4".into());
     let cpu = args.iter().any(|a| a == "--cpu");
     let hevc = args.iter().any(|a| a == "--hevc");
+    let videotoolbox = args.iter().any(|a| a == "--videotoolbox");
     let preset = args
         .iter()
         .position(|a| a == "--preset")
@@ -49,9 +50,11 @@ fn main() {
 
     let caps = Capabilities {
         ffmpeg_version: "dev".into(),
-        nvenc_h264: !cpu,
-        nvenc_hevc: !cpu,
-        b_ref_mode: !cpu,
+        nvenc_h264: !cpu && !videotoolbox,
+        nvenc_hevc: !cpu && !videotoolbox,
+        videotoolbox_h264: !cpu && videotoolbox,
+        videotoolbox_hevc: !cpu && videotoolbox,
+        b_ref_mode: !cpu && !videotoolbox,
         nvenc_error: None,
         transitions: vec![],
     };

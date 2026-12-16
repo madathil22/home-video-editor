@@ -45,3 +45,5 @@ export const proxyCacheStats = () => invoke<CacheStats>("proxy_cache_stats");
 export const clearProxyCache = () => invoke<void>("clear_proxy_cache");
 
 export const missingMedia = (project: Project) => invoke<string[]>("missing_media", { project });
+
+export const getStartupProject = () => invoke<string | null>("get_startup_project");
