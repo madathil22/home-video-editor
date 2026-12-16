@@ -114,6 +114,24 @@ pub fn should_blur_background(media: &MediaItem, out_w: u32, out_h: u32, enabled
     src_ar < dst_ar - 0.05
 }
 
+/// Like [`should_blur_background`], but accounts for a manual per-clip
+/// rotation override (`90`/`270` swap the frame's width and height).
+pub fn should_blur_background_rotated(
+    media: &MediaItem,
+    clip_rotation: u16,
+    out_w: u32,
+    out_h: u32,
+    enabled: bool,
+) -> bool {
+    if clip_rotation == 90 || clip_rotation == 270 {
+        let mut swapped = media.clone();
+        std::mem::swap(&mut swapped.width, &mut swapped.height);
+        should_blur_background(&swapped, out_w, out_h, enabled)
+    } else {
+        should_blur_background(media, out_w, out_h, enabled)
+    }
+}
+
 /// Build the canvas-fitting filter chain (either plain letterbox/pillarbox pad
 /// or blurred zoomed backdrop fill) starting from `in_prefix` and leaving the
 /// final output pad unlabelled so callers can chain further filters.
@@ -263,11 +281,28 @@ pub fn image_video_chain(
     blur: bool,
     tag: &str,
 ) -> String {
+    image_video_chain_rotated(input_idx, clip_len, w, h, fps, ken_burns, blur, tag, "")
+}
+
+/// [`image_video_chain`] with an optional rotation filter suffix (e.g.
+/// `",transpose=1"`) applied to the photo before fitting it to the canvas.
+#[allow(clippy::too_many_arguments)]
+pub fn image_video_chain_rotated(
+    input_idx: usize,
+    clip_len: f64,
+    w: u32,
+    h: u32,
+    fps: f64,
+    ken_burns: bool,
+    blur: bool,
+    tag: &str,
+    rot: &str,
+) -> String {
     let fps_s = fmt(fps);
     if ken_burns {
         let total_frames = ((clip_len * fps).ceil() as u64).max(1);
         let denom = total_frames.saturating_sub(1).max(1);
-        let single_prefix = format!("[{input_idx}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,");
+        let single_prefix = format!("[{input_idx}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS{rot},");
         let fitted = fit_canvas_chain(&single_prefix, w, h, blur, tag);
         format!(
             "{fitted},zoompan=z='1+0.08*on/{denom}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':\
@@ -276,7 +311,7 @@ pub fn image_video_chain(
     } else if blur {
         let total_frames = ((clip_len * fps).ceil() as u64).max(1) + 1;
         let extra_loops = total_frames.saturating_sub(1);
-        let single_prefix = format!("[{input_idx}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS,");
+        let single_prefix = format!("[{input_idx}:v:0]trim=end_frame=1,setpts=PTS-STARTPTS{rot},");
         let fitted = fit_canvas_chain(&single_prefix, w, h, true, tag);
         format!(
             "{fitted},format=yuv444p,loop=loop={extra_loops}:size=1:start=0,\
@@ -284,7 +319,7 @@ pub fn image_video_chain(
             fmt(clip_len),
         )
     } else {
-        let prefix = format!("[{input_idx}:v:0]fps={fps_s},");
+        let prefix = format!("[{input_idx}:v:0]fps={fps_s}{rot},");
         let fitted = fit_canvas_chain(&prefix, w, h, false, tag);
         format!("{fitted},setpts=PTS-STARTPTS,settb=AVTB")
     }
@@ -301,6 +336,32 @@ pub fn video_clip_chain(
     tag: &str,
 ) -> String {
     let prefix = format!("[{input_idx}:v:0]fps={},", fmt(fps));
+    let fitted = fit_canvas_chain(&prefix, w, h, blur, tag);
+    format!("{fitted},setpts=PTS-STARTPTS,settb=AVTB")
+}
+
+/// [`video_clip_chain`] with optional speed (`speed_v`, e.g. `",setpts=PTS/2"`)
+/// and manual rotation (`rot_v`, e.g. `",transpose=1"`) suffixes applied
+/// before the canvas fit so rotated/retimed clips scale correctly.
+#[allow(clippy::too_many_arguments)]
+pub fn video_clip_chain_fx(
+    input_idx: usize,
+    w: u32,
+    h: u32,
+    fps: f64,
+    blur: bool,
+    tag: &str,
+    speed_v: &str,
+    rot_v: &str,
+) -> String {
+    let prefix = if speed_v.is_empty() {
+        format!("[{input_idx}:v:0]fps={}{rot_v},", fmt(fps))
+    } else {
+        format!(
+            "[{input_idx}:v:0]setpts=PTS-STARTPTS{speed_v},fps={}{rot_v},",
+            fmt(fps)
+        )
+    };
     let fitted = fit_canvas_chain(&prefix, w, h, blur, tag);
     format!("{fitted},setpts=PTS-STARTPTS,settb=AVTB")
 }

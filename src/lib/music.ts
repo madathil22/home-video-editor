@@ -22,6 +22,7 @@ export async function chooseMusic(): Promise<void> {
       fadeOut: 3.0,
       startOffset: 0,
       loopToFit: false,
+      duckMusic: false,
     });
   } catch (e) {
     useEditor.getState().showToast("error", `Could not read that audio file: ${e}`);

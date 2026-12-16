@@ -23,7 +23,8 @@ export function getEffectiveClipLayouts(
   }
   let cursor = 0;
   return timeline.map((clip) => {
-    const duration = Math.max(0, clip.outPoint - clip.inPoint);
+    const speed = clip.slide ? 1 : clip.speed || 1;
+    const duration = Math.max(0, (clip.outPoint - clip.inPoint) / speed);
     const start = cursor;
     const end = cursor + duration;
     cursor = end;
@@ -51,10 +52,11 @@ export function computeSplitSourceTime(
   timelineTime: number
 ): number | null {
   if (!Number.isFinite(timelineTime)) return null;
+  const speed = clip.slide ? 1 : clip.speed || 1;
   const offset = timelineTime - layout.start;
-  const splitSrcTime = clip.inPoint + offset;
-  const leftDuration = splitSrcTime - clip.inPoint;
-  const rightDuration = clip.outPoint - splitSrcTime;
+  const splitSrcTime = clip.inPoint + offset * speed;
+  const leftDuration = (splitSrcTime - clip.inPoint) / speed;
+  const rightDuration = (clip.outPoint - splitSrcTime) / speed;
   if (leftDuration < MIN_CLIP_DURATION - EPS || rightDuration < MIN_CLIP_DURATION - EPS) {
     return null;
   }

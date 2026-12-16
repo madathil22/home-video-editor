@@ -74,25 +74,31 @@ export function Slider({
   value,
   onChange,
   onCommit,
+  onStart,
   min,
   max,
   step,
+  disabled,
 }: {
   value: number;
   onChange: (v: number) => void;
   onCommit?: () => void;
+  onStart?: () => void;
   min: number;
   max: number;
   step: number;
+  disabled?: boolean;
 }) {
   return (
     <input
       type="range"
-      className="flex-1"
+      className="flex-1 disabled:opacity-40 disabled:cursor-not-allowed"
       value={value}
       min={min}
       max={max}
       step={step}
+      disabled={disabled}
+      onMouseDown={onStart}
       onChange={(e) => onChange(Number(e.target.value))}
       onMouseUp={onCommit}
     />

@@ -9,6 +9,7 @@ import {
 import {
   emptyProject,
   type Clip,
+  type ClipSpeed,
   type MediaItem,
   type Project,
   type ResolvedTimeline,
@@ -35,12 +36,21 @@ const makeMedia = (
   creationTime,
 });
 
-const makeClip = (id: string, mediaId: string, inPoint = 0, outPoint = 10): Clip => ({
+const makeClip = (
+  id: string,
+  mediaId: string,
+  inPoint = 0,
+  outPoint = 10,
+  speed: ClipSpeed = 1
+): Clip => ({
   id,
   mediaId,
   inPoint,
   outPoint,
   muted: false,
+  volume: 1,
+  rotation: 0,
+  speed,
 });
 
 describe("findSplitTarget & computeSplitProject", () => {
@@ -115,6 +125,27 @@ describe("findSplitTarget & computeSplitProject", () => {
     expect(findSplitTarget(project, resolved, [], 9.95)).toBeNull();
     expect(findSplitTarget(project, resolved, [], 0.1)).not.toBeNull();
     expect(findSplitTarget(project, resolved, [], 9.9)).not.toBeNull();
+  });
+
+  it("maps timeline offset into source time using clip speed", () => {
+    const project: Project = {
+      ...emptyProject(),
+      // 10s source [2..12] at 2x speed = 5s on timeline
+      timeline: [makeClip("c1", "m1", 2, 12, 2)],
+    };
+    const resolved: ResolvedTimeline = {
+      clips: [{ clipId: "c1", mediaId: "m1", start: 0, end: 5, duration: 5 }],
+      boundaries: [],
+      totalDuration: 5,
+      clampedCount: 0,
+    };
+
+    const result = computeSplitProject(project, resolved, "c1", 1.5, "c1-right");
+    expect(result).not.toBeNull();
+    // 1.5s on timeline * 2x = 3.0s source -> inPoint(2) + 3 = 5.0s
+    expect(result!.project.timeline[0].outPoint).toBe(5);
+    expect(result!.project.timeline[1].inPoint).toBe(5);
+    expect(result!.project.timeline[1].speed).toBe(2);
   });
 });
 

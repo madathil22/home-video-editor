@@ -110,6 +110,7 @@ export default function Timeline() {
     startX: number;
     startIn: number;
     startOut: number;
+    speed: number;
   } | null>(null);
 
   const startTrim = useCallback(
@@ -124,6 +125,7 @@ export default function Timeline() {
         startX: e.clientX,
         startIn: clip.inPoint,
         startOut: clip.outPoint,
+        speed: clip.slide ? 1 : clip.speed || 1,
       };
     },
     [project.timeline, pushHistory]
@@ -145,7 +147,7 @@ export default function Timeline() {
 
       const trim = trimRef.current;
       if (trim) {
-        const delta = (e.clientX - trim.startX) / zoomRef.current;
+        const delta = ((e.clientX - trim.startX) / zoomRef.current) * trim.speed;
         if (trim.edge === "in") {
           trimClip(trim.clipId, trim.startIn + delta, trim.startOut, true);
         } else {

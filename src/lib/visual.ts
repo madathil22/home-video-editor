@@ -1,4 +1,10 @@
-import type { MediaItem, ProjectSettings, SlideConfig, SlideTheme } from "@/types/project";
+import type {
+  ClipRotation,
+  MediaItem,
+  ProjectSettings,
+  SlideConfig,
+  SlideTheme,
+} from "@/types/project";
 
 export type SlidePlacement = "start" | "playhead" | "end";
 
@@ -99,12 +105,16 @@ export function kenBurnsScaleAt(localTime: number, duration: number, enabled: bo
  */
 export function shouldBlurVertical(
   media: Pick<MediaItem, "width" | "height"> | undefined,
-  settings: Pick<ProjectSettings, "width" | "height" | "blurVerticalBackground">
+  settings: Pick<ProjectSettings, "width" | "height" | "blurVerticalBackground">,
+  clipRotation: ClipRotation = 0
 ): boolean {
   if (!settings.blurVerticalBackground) return false;
   if (!media || media.width <= 0 || media.height <= 0) return false;
   if (settings.width <= 0 || settings.height <= 0) return false;
-  const srcAr = media.width / media.height;
+  const swapped = clipRotation === 90 || clipRotation === 270;
+  const w = swapped ? media.height : media.width;
+  const h = swapped ? media.width : media.height;
+  const srcAr = w / h;
   const dstAr = settings.width / settings.height;
   return srcAr < dstAr - 0.05;
 }

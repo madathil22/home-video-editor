@@ -7,7 +7,7 @@ import {
   shouldBlurVertical,
   slideOpacityAt,
 } from "@/lib/visual";
-import { SLIDE_THEMES, type SlideConfig } from "@/types/project";
+import { SLIDE_THEMES, type ClipRotation, type SlideConfig } from "@/types/project";
 import { FilmIcon } from "../Icons";
 import TransportControls from "./TransportControls";
 
@@ -23,7 +23,37 @@ interface VideoSlot {
   mediaTime: number;
   src: string;
   muted: boolean;
+  hasAudio: boolean;
+  volume: number;
+  rotation: ClipRotation;
+  speed: number;
   blurBg: boolean;
+}
+
+/**
+ * Rotate a video element and, for 90°/270° turns, scale it so the rotated frame
+ * still fits inside the stage instead of clipping at the top and bottom.
+ */
+function applyVideoRotation(el: HTMLVideoElement, rotation: ClipRotation) {
+  if (rotation === 0) {
+    el.style.transform = "";
+    return;
+  }
+  if (rotation === 90 || rotation === 270) {
+    const cw = el.clientWidth;
+    const ch = el.clientHeight;
+    const vw = el.videoWidth;
+    const vh = el.videoHeight;
+    if (cw > 0 && ch > 0 && vw > 0 && vh > 0) {
+      const contain = Math.min(cw / vw, ch / vh);
+      const dw = vw * contain;
+      const dh = vh * contain;
+      const fit = Math.min(cw / dh, ch / dw);
+      el.style.transform = `rotate(${rotation}deg) scale(${fit.toFixed(4)})`;
+      return;
+    }
+  }
+  el.style.transform = `rotate(${rotation}deg)`;
 }
 
 type OverlayLayer =
@@ -42,6 +72,7 @@ type OverlayLayer =
       src: string;
       scale: number;
       blurBg: boolean;
+      rotation: ClipRotation;
     };
 
 export default function PreviewPlayer() {
@@ -115,14 +146,20 @@ export default function PreviewPlayer() {
           if (p < 1) opacity = Math.max(0, Math.min(1, p));
         }
 
+        const speed = clip.speed || 1;
+        const rotation = clip.rotation ?? 0;
         const localTime = Math.max(0, Math.min(layout.duration, t - layout.start));
         slots.push({
           clipIndex: i,
           opacity,
-          mediaTime: clip.inPoint + localTime,
+          mediaTime: clip.inPoint + localTime * speed,
           src,
           muted: clip.muted,
-          blurBg: shouldBlurVertical(media, project.settings),
+          hasAudio: Boolean(media.hasAudio),
+          volume: clip.volume ?? 1,
+          rotation,
+          speed,
+          blurBg: shouldBlurVertical(media, project.settings, rotation),
         });
       });
       return slots;
@@ -169,6 +206,7 @@ export default function PreviewPlayer() {
       const src = sourceFor(clip.mediaId);
       if (!src) return;
 
+      const rotation = clip.rotation ?? 0;
       layers.push({
         kind: "image",
         clipId: clip.id,
@@ -176,14 +214,15 @@ export default function PreviewPlayer() {
         opacity: transOpacity,
         src,
         scale: kenBurnsScaleAt(localTime, layout.duration, Boolean(clip.kenBurns)),
-        blurBg: shouldBlurVertical(media, project.settings),
+        blurBg: shouldBlurVertical(media, project.settings, rotation),
+        rotation,
       });
     });
     return layers;
   }, [playhead, resolved, project.timeline, project.settings, mediaById, sourceFor, isClipActiveAt]);
 
   const syncMusic = useCallback(
-    (t: number, playing: boolean) => {
+    (t: number, playing: boolean, slots: VideoSlot[]) => {
       const el = musicRef.current;
       const music = project.music;
       if (!el) return;
@@ -196,7 +235,9 @@ export default function PreviewPlayer() {
       const fadeIn = music.fadeIn > 0 ? Math.min(1, t / music.fadeIn) : 1;
       const remaining = total - t;
       const fadeOut = music.fadeOut > 0 ? Math.min(1, Math.max(0, remaining / music.fadeOut)) : 1;
-      el.volume = Math.max(0, Math.min(1, music.volume * fadeIn * fadeOut));
+      const hasActiveClipAudio = slots.some((s) => !s.muted && s.hasAudio && s.volume > 0);
+      const duckGain = music.duckMusic && hasActiveClipAudio ? 0.35 : 1;
+      el.volume = Math.max(0, Math.min(1, music.volume * fadeIn * fadeOut * duckGain));
 
       const want = music.startOffset + t;
       const source = music.loopToFit ? want % Math.max(0.1, music.duration) : want;
@@ -239,17 +280,24 @@ export default function PreviewPlayer() {
 
         el.style.opacity = String(slot.opacity);
         el.style.zIndex = String(10 + slot.clipIndex * 2 + 1);
-        el.muted = slot.muted;
-        el.volume = slot.opacity;
+        applyVideoRotation(el, slot.rotation);
+        el.muted = slot.muted || slot.volume <= 0;
+        el.volume = Math.max(0, Math.min(1, slot.opacity * slot.volume));
+        if (el.playbackRate !== slot.speed) {
+          el.playbackRate = slot.speed;
+        }
+
+        const driftTol = DRIFT_TOLERANCE * Math.max(1, slot.speed);
+        const pausedTol = 0.02 * Math.max(1, slot.speed);
 
         if (playing) {
-          if (Math.abs(el.currentTime - slot.mediaTime) > DRIFT_TOLERANCE) {
+          if (Math.abs(el.currentTime - slot.mediaTime) > driftTol) {
             el.currentTime = slot.mediaTime;
           }
           if (el.paused) void el.play().catch(() => {});
         } else {
           if (!el.paused) el.pause();
-          if (Math.abs(el.currentTime - slot.mediaTime) > 0.02) {
+          if (Math.abs(el.currentTime - slot.mediaTime) > pausedTol) {
             el.currentTime = slot.mediaTime;
           }
         }
@@ -263,16 +311,20 @@ export default function PreviewPlayer() {
           }
           bgEl.style.opacity = String(slot.opacity);
           bgEl.style.zIndex = String(10 + slot.clipIndex * 2);
+          bgEl.style.transform = slot.rotation ? `rotate(${slot.rotation}deg) scale(1.12)` : "";
           bgEl.muted = true;
+          if (bgEl.playbackRate !== slot.speed) {
+            bgEl.playbackRate = slot.speed;
+          }
 
           if (playing) {
-            if (Math.abs(bgEl.currentTime - slot.mediaTime) > DRIFT_TOLERANCE) {
+            if (Math.abs(bgEl.currentTime - slot.mediaTime) > driftTol) {
               bgEl.currentTime = slot.mediaTime;
             }
             if (bgEl.paused) void bgEl.play().catch(() => {});
           } else {
             if (!bgEl.paused) bgEl.pause();
-            if (Math.abs(bgEl.currentTime - slot.mediaTime) > 0.02) {
+            if (Math.abs(bgEl.currentTime - slot.mediaTime) > pausedTol) {
               bgEl.currentTime = slot.mediaTime;
             }
           }
@@ -301,6 +353,7 @@ export default function PreviewPlayer() {
               el.currentTime = clip.inPoint;
             }
             el.style.opacity = "0";
+            applyVideoRotation(el, clip.rotation ?? 0);
             if (!el.paused) el.pause();
           }
         }
@@ -310,16 +363,18 @@ export default function PreviewPlayer() {
         const el = els[i];
         if (el && !used.has(i)) {
           el.style.opacity = "0";
+          el.style.transform = "";
           if (!el.paused) el.pause();
         }
         const bgEl = bgEls[i];
         if (bgEl && !usedBg.has(i)) {
           bgEl.style.opacity = "0";
+          bgEl.style.transform = "";
           if (!bgEl.paused) bgEl.pause();
         }
       }
 
-      syncMusic(t, playing);
+      syncMusic(t, playing, slots);
     },
     [planVideoSlots, resolved.clips, project.timeline, mediaById, sourceFor, syncMusic]
   );
@@ -390,6 +445,9 @@ export default function PreviewPlayer() {
             style={{ opacity: 0 }}
             preload="auto"
             playsInline
+            onLoadedMetadata={() =>
+              sync(useEditor.getState().playhead, useEditor.getState().isPlaying)
+            }
           />
           <video
             ref={videoB}
@@ -397,6 +455,9 @@ export default function PreviewPlayer() {
             style={{ opacity: 0 }}
             preload="auto"
             playsInline
+            onLoadedMetadata={() =>
+              sync(useEditor.getState().playhead, useEditor.getState().isPlaying)
+            }
           />
 
           {/* Photo & Slide layers */}
@@ -437,6 +498,7 @@ export default function PreviewPlayer() {
               );
             }
 
+            const rot = layer.rotation ? `rotate(${layer.rotation}deg) ` : "";
             return (
               <div
                 key={layer.clipId}
@@ -451,14 +513,14 @@ export default function PreviewPlayer() {
                     src={layer.src}
                     alt=""
                     className="absolute inset-0 w-full h-full object-cover blur-2xl brightness-75"
-                    style={{ transform: `scale(${(layer.scale * 1.12).toFixed(4)})` }}
+                    style={{ transform: `${rot}scale(${(layer.scale * 1.12).toFixed(4)})` }}
                   />
                 )}
                 <img
                   src={layer.src}
                   alt=""
                   className="absolute inset-0 w-full h-full object-contain"
-                  style={{ transform: `scale(${layer.scale.toFixed(4)})` }}
+                  style={{ transform: `${rot}scale(${layer.scale.toFixed(4)})` }}
                 />
               </div>
             );

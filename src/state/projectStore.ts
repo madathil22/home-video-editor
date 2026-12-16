@@ -10,9 +10,12 @@ import {
   sortMediaItemsByDate,
 } from "@/lib/timelineEditing";
 import {
+  CLIP_SPEEDS,
   emptyProject,
   type Capabilities,
   type Clip,
+  type ClipRotation,
+  type ClipSpeed,
   type MediaItem,
   type MusicTrack,
   type Project,
@@ -96,6 +99,10 @@ interface EditorState {
   moveClip: (clipId: string, toIndex: number) => void;
   trimClip: (clipId: string, inPoint: number, outPoint: number, silent?: boolean) => void;
   toggleClipMute: (clipId: string) => void;
+  setClipVolume: (clipId: string, volume: number, silent?: boolean) => void;
+  rotateClip: (clipId: string) => void;
+  setClipSpeed: (clipId: string, speed: ClipSpeed) => void;
+  setNormalizeAudio: (normalizeAudio: boolean) => void;
   splitClip: (clipId: string, timelineTime: number) => boolean;
   splitClipAtPlayhead: () => boolean;
 
@@ -378,6 +385,9 @@ export const useEditor = create<EditorState>((set, get) => ({
         inPoint: 0,
         outPoint: media.duration,
         muted: false,
+        volume: 1,
+        rotation: 0,
+        speed: 1,
         kenBurns: false,
       });
     }
@@ -401,6 +411,9 @@ export const useEditor = create<EditorState>((set, get) => ({
       inPoint: 0,
       outPoint: safeDuration,
       muted: true,
+      volume: 1,
+      rotation: 0,
+      speed: 1,
       kenBurns: false,
       slide: {
         title: slide.title,
@@ -566,6 +579,45 @@ export const useEditor = create<EditorState>((set, get) => ({
     const target = findSplitTarget(project, resolved, selectedClipIds, playhead);
     if (!target) return false;
     return get().splitClip(target.clip.id, playhead);
+  },
+
+  setClipVolume: (clipId, volume, silent) => {
+    const { project } = get();
+    const clamped = Number.isFinite(volume) ? Math.max(0, Math.min(2, volume)) : 1;
+    const timeline = project.timeline.map((c) =>
+      c.id === clipId ? { ...c, volume: clamped } : c
+    );
+    get().commit({ ...project, timeline }, { silent, label: "Adjust clip volume" });
+  },
+
+  rotateClip: (clipId) => {
+    const { project } = get();
+    const timeline = project.timeline.map((c) => {
+      if (c.id !== clipId) return c;
+      const next = (((c.rotation ?? 0) + 90) % 360) as ClipRotation;
+      return { ...c, rotation: next };
+    });
+    get().commit({ ...project, timeline }, { label: "Rotate clip" });
+  },
+
+  setClipSpeed: (clipId, speed) => {
+    const { project } = get();
+    const normalized: ClipSpeed = CLIP_SPEEDS.includes(speed) ? speed : 1;
+    const timeline = project.timeline.map((c) =>
+      c.id === clipId ? { ...c, speed: normalized } : c
+    );
+    get().commit({ ...project, timeline }, { label: `Set speed ${normalized}×` });
+  },
+
+  setNormalizeAudio: (normalizeAudio) => {
+    const { project } = get();
+    get().commit(
+      {
+        ...project,
+        settings: { ...project.settings, normalizeAudio },
+      },
+      { label: normalizeAudio ? "Enable audio leveling" : "Disable audio leveling" }
+    );
   },
 
   selectClip: (clipId, additive) =>

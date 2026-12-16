@@ -32,6 +32,7 @@ pub fn run() {
             commands::clear_proxy_cache,
             commands::missing_media,
             commands::proxy_concurrency,
+            commands::capture_frame,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the application");

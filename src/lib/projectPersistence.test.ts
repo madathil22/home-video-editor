@@ -60,7 +60,18 @@ describe("auto-save recovery", () => {
     const project = {
       ...emptyProject(),
       media: [sampleMedia],
-      timeline: [{ id: "c1", mediaId: "m1", inPoint: 1, outPoint: 10, muted: false }],
+      timeline: [
+        {
+          id: "c1",
+          mediaId: "m1",
+          inPoint: 1,
+          outPoint: 10,
+          muted: false,
+          volume: 1,
+          rotation: 0 as const,
+          speed: 1 as const,
+        },
+      ],
     };
 
     const ok = saveRecoverySnapshot(

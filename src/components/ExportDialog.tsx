@@ -55,6 +55,7 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   const resolved = useEditor((s) => s.resolved);
   const caps = useEditor((s) => s.caps);
   const showToast = useEditor((s) => s.showToast);
+  const setNormalizeAudio = useEditor((s) => s.setNormalizeAudio);
   const setBlurVerticalBackground = useEditor((s) => s.setBlurVerticalBackground);
 
   const savedPrefs = useMemo(() => loadSavedExportPrefs(), []);
@@ -496,6 +497,13 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
           </div>
 
           <div className="rounded-xl bg-panelAlt/50 border border-edge/80 px-3 py-2.5 space-y-2.5">
+            <Toggle
+              checked={project.settings.normalizeAudio}
+              disabled={busy}
+              onChange={setNormalizeAudio}
+              label="Even out audio — balance quiet speech and loud wind/waterfalls"
+            />
+            <div className="h-px bg-edge/60" />
             <Toggle
               checked={Boolean(project.settings.blurVerticalBackground)}
               disabled={busy}

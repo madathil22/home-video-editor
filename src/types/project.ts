@@ -5,6 +5,7 @@ export interface ProjectSettings {
   width: number;
   height: number;
   fps: number;
+  normalizeAudio: boolean;
   blurVerticalBackground: boolean;
 }
 
@@ -27,6 +28,11 @@ export interface MediaItem {
   creationTime: string | null;
 }
 
+export type ClipRotation = 0 | 90 | 180 | 270;
+export type ClipSpeed = 0.5 | 1 | 2 | 4;
+
+export const CLIP_SPEEDS: readonly ClipSpeed[] = [0.5, 1, 2, 4] as const;
+
 export type SlideTheme = "midnight" | "sunset" | "ocean" | "cinema";
 
 export interface SlideConfig {
@@ -43,6 +49,12 @@ export interface Clip {
   inPoint: number;
   outPoint: number;
   muted: boolean;
+  /** Per-clip volume gain (0.0 to 2.0, where 1.0 is 100%). */
+  volume: number;
+  /** Manual clockwise rotation override in degrees. */
+  rotation: ClipRotation;
+  /** Playback speed preset. */
+  speed: ClipSpeed;
   kenBurns?: boolean;
   slide?: SlideConfig | null;
 }
@@ -71,6 +83,7 @@ export interface MusicTrack {
   startOffset: number;
   duration: number;
   loopToFit: boolean;
+  duckMusic: boolean;
 }
 
 export interface Project {
@@ -201,7 +214,13 @@ export interface CacheStats {
 
 export const emptyProject = (): Project => ({
   version: 1,
-  settings: { width: 3840, height: 2160, fps: 30, blurVerticalBackground: false },
+  settings: {
+    width: 3840,
+    height: 2160,
+    fps: 30,
+    normalizeAudio: false,
+    blurVerticalBackground: false,
+  },
   media: [],
   timeline: [],
   defaultTransition: { kind: "fade", duration: 1.0, enabled: true },
