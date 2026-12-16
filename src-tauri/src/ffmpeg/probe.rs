@@ -4,7 +4,22 @@ use serde_json::Value;
 use tauri::AppHandle;
 
 use super::{capture, FFPROBE};
-use crate::project::MediaItem;
+use crate::project::{MediaItem, MediaKind};
+
+pub const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "heic"];
+pub const DEFAULT_IMAGE_DURATION: f64 = 4.0;
+
+pub fn is_image_path(path: &str) -> bool {
+    std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|ext| {
+            IMAGE_EXTENSIONS
+                .iter()
+                .any(|&known| ext.eq_ignore_ascii_case(known))
+        })
+        .unwrap_or(false)
+}
 
 /// Parse an ffmpeg rational like `30000/1001` into frames per second.
 fn parse_rational(s: &str) -> Option<f64> {
@@ -95,10 +110,11 @@ async fn probe_json(app: &AppHandle, path: &str) -> Result<Value> {
     serde_json::from_str(&out.stdout).map_err(|e| anyhow!("unreadable ffprobe output: {e}"))
 }
 
-/// Probe a video file into a `MediaItem`. Returns an error for files with no
-/// decodable video stream so the media bin can flag them without aborting a
-/// whole-folder import.
+/// Probe a video or still photo file into a `MediaItem`. Returns an error for
+/// files with no decodable visual stream so the media bin can flag them
+/// without aborting a whole-folder import.
 pub async fn probe_video(app: &AppHandle, path: &str) -> Result<MediaItem> {
+    let is_image = is_image_path(path);
     let v = probe_json(app, path).await?;
 
     let streams = v
@@ -109,64 +125,83 @@ pub async fn probe_video(app: &AppHandle, path: &str) -> Result<MediaItem> {
     let video = streams
         .iter()
         .find(|s| s.get("codec_type").and_then(|c| c.as_str()) == Some("video"))
-        .ok_or_else(|| anyhow!("no video stream in this file"))?;
+        .ok_or_else(|| {
+            if is_image {
+                anyhow!("could not decode image stream in this file")
+            } else {
+                anyhow!("no video stream in this file")
+            }
+        })?;
 
-    let has_audio = streams
-        .iter()
-        .any(|s| s.get("codec_type").and_then(|c| c.as_str()) == Some("audio"));
+    let has_audio = if is_image {
+        false
+    } else {
+        streams
+            .iter()
+            .any(|s| s.get("codec_type").and_then(|c| c.as_str()) == Some("audio"))
+    };
 
     let format = v.get("format").cloned().unwrap_or(Value::Null);
 
-    // Prefer the container duration; fall back to the stream's own.
-    let duration = format
-        .get("duration")
-        .and_then(|d| d.as_str())
-        .and_then(|d| d.parse::<f64>().ok())
-        .or_else(|| {
-            video
-                .get("duration")
-                .and_then(|d| d.as_str())
-                .and_then(|d| d.parse::<f64>().ok())
-        })
-        .ok_or_else(|| anyhow!("could not determine duration"))?;
+    let duration = if is_image {
+        DEFAULT_IMAGE_DURATION
+    } else {
+        // Prefer the container duration; fall back to the stream's own.
+        let d = format
+            .get("duration")
+            .and_then(|d| d.as_str())
+            .and_then(|d| d.parse::<f64>().ok())
+            .or_else(|| {
+                video
+                    .get("duration")
+                    .and_then(|d| d.as_str())
+                    .and_then(|d| d.parse::<f64>().ok())
+            })
+            .ok_or_else(|| anyhow!("could not determine duration"))?;
 
-    if duration <= 0.0 {
-        return Err(anyhow!("file reports a zero duration"));
-    }
+        if d <= 0.0 {
+            return Err(anyhow!("file reports a zero duration"));
+        }
+        d
+    };
 
     let width = video.get("width").and_then(|w| w.as_u64()).unwrap_or(0) as u32;
     let height = video.get("height").and_then(|h| h.as_u64()).unwrap_or(0) as u32;
     if width == 0 || height == 0 {
-        return Err(anyhow!("could not determine video dimensions"));
+        return Err(anyhow!("could not determine media dimensions"));
     }
 
     // `avg_frame_rate` reflects reality for variable-frame-rate action-cam
     // footage better than `r_frame_rate`, which reports the container's
-    // theoretical maximum.
-    let fps = video
-        .get("avg_frame_rate")
-        .and_then(|f| f.as_str())
-        .and_then(parse_rational)
-        .or_else(|| {
-            video
-                .get("r_frame_rate")
-                .and_then(|f| f.as_str())
-                .and_then(parse_rational)
-        })
-        .unwrap_or(30.0);
+    // theoretical maximum. Still photos have no native frame rate.
+    let fps = if is_image {
+        0.0
+    } else {
+        video
+            .get("avg_frame_rate")
+            .and_then(|f| f.as_str())
+            .and_then(parse_rational)
+            .or_else(|| {
+                video
+                    .get("r_frame_rate")
+                    .and_then(|f| f.as_str())
+                    .and_then(parse_rational)
+            })
+            .unwrap_or(30.0)
+    };
 
     let rotation = extract_rotation(video);
     let (width, height) = display_dimensions(width, height, rotation);
 
     let creation_time = format
         .get("tags")
-        .and_then(|t| t.get("creation_time"))
+        .and_then(|t| t.get("creation_time").or_else(|| t.get("DateTimeOriginal")))
         .and_then(|c| c.as_str())
         .map(|s| s.to_string())
         .or_else(|| {
             video
                 .get("tags")
-                .and_then(|t| t.get("creation_time"))
+                .and_then(|t| t.get("creation_time").or_else(|| t.get("DateTimeOriginal")))
                 .and_then(|c| c.as_str())
                 .map(|s| s.to_string())
         });
@@ -181,6 +216,11 @@ pub async fn probe_video(app: &AppHandle, path: &str) -> Result<MediaItem> {
         id: uuid::Uuid::new_v4().to_string(),
         path: path.to_string(),
         file_name: file_name_of(path),
+        kind: if is_image {
+            MediaKind::Image
+        } else {
+            MediaKind::Video
+        },
         proxy_path: None,
         thumbnail_path: None,
         duration,
@@ -267,5 +307,21 @@ mod tests {
         assert_eq!(display_dimensions(3840, 2160, 180), (3840, 2160));
         assert_eq!(display_dimensions(3840, 2160, 90), (2160, 3840));
         assert_eq!(display_dimensions(3840, 2160, 270), (2160, 3840));
+    }
+
+    #[test]
+    fn recognises_supported_image_extensions_case_insensitively() {
+        for ext in ["jpg", "JPG", "jpeg", "PNG", "webp", "bmp", "heic", "HEIC"] {
+            assert!(
+                is_image_path(&format!("C:\\photos\\IMG_001.{ext}")),
+                "expected .{ext} to be detected as image"
+            );
+        }
+        for other in ["clip.mp4", "clip.MOV", "song.mp3", "README", "archive.tar.gz"] {
+            assert!(
+                !is_image_path(other),
+                "expected {other} not to be detected as image"
+            );
+        }
     }
 }

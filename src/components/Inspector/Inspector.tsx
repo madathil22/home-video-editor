@@ -9,6 +9,7 @@ import { Section, Toggle } from "./fields";
 export default function Inspector() {
   const caps = useEditor((s) => s.caps);
   const settings = useEditor((s) => s.project.settings);
+  const setBlurVerticalBackground = useEditor((s) => s.setBlurVerticalBackground);
   const resolved = useEditor((s) => s.resolved);
   const setNormalizeAudio = useEditor((s) => s.setNormalizeAudio);
   const hasSelection = useEditor(
@@ -66,7 +67,7 @@ export default function Inspector() {
           </div>
         </div>
 
-        <div className="rounded-lg bg-panelAlt/50 border border-edge/80 px-2.5 py-2">
+        <div className="rounded-xl bg-panelAlt/50 border border-edge/80 px-2.5 py-2">
           <Toggle
             checked={settings.normalizeAudio}
             onChange={setNormalizeAudio}
@@ -75,6 +76,14 @@ export default function Inspector() {
           <p className="text-[10px] text-slate-500 mt-1 leading-snug">
             Auto-level quiet voices and loud wind or waterfalls on export.
           </p>
+        </div>
+
+        <div className="rounded-xl bg-panelAlt/50 border border-edge/80 px-2.5 py-2">
+          <Toggle
+            checked={Boolean(settings.blurVerticalBackground)}
+            onChange={(v) => setBlurVerticalBackground(v)}
+            label="Blur background on vertical clips"
+          />
         </div>
 
         <div

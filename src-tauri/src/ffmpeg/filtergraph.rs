@@ -2,6 +2,10 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
 use super::caps::Capabilities;
+use super::visual::{
+    fit_canvas_chain, image_video_chain_rotated, should_blur_background_rotated,
+    slide_lavfi_spec, slide_video_chain,
+};
 use crate::project::{resolve_timeline, Clip, MusicTrack, Project, ResolvedTimeline};
 
 /// Speed/quality preset controlling encoder tuning flags.
@@ -196,41 +200,83 @@ pub fn capture_frame_args(project: &Project, time: f64, output_path: &str) -> Re
     let idx = active_idx.unwrap_or(resolved.clips.len() - 1);
     let layout = &resolved.clips[idx];
     let clip = &project.timeline[idx];
-    let media = project
-        .media_for(&clip.media_id)
-        .ok_or_else(|| anyhow!("Clip references media that is no longer in the project."))?;
-
-    let speed = clip.effective_speed();
-    let raw_src_time = clip.in_point + (t - layout.start).max(0.0) * speed;
-    // Back off slightly from exact `out_point` so seeking at timeline end still decodes a frame.
-    let max_src = (clip.out_point - 0.001).max(clip.in_point);
-    let src_time = raw_src_time.clamp(clip.in_point, max_src);
-
     let w = project.settings.width.max(2);
     let h = project.settings.height.max(2);
-    let mut vf_parts: Vec<String> = Vec::new();
-    if let Some(rot) = rotation_filter(clip.effective_rotation()) {
-        vf_parts.push(rot.to_string());
-    }
-    vf_parts.push(format!(
-        "scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
-    ));
-    let vf = vf_parts.join(",");
-
-    let mut args = vec![
+    let mut args: Vec<String> = vec![
         "-hide_banner".into(),
         "-v".into(),
         "error".into(),
         "-y".into(),
-        "-ss".into(),
-        fmt(src_time),
-        "-i".into(),
-        media.path.clone(),
-        "-frames:v".into(),
-        "1".into(),
-        "-vf".into(),
-        vf,
     ];
+
+    if let Some(slide) = clip.slide.as_ref() {
+        // Generated title/chapter/ending slide: render it and grab the frame
+        // at the requested offset.
+        let fps = if project.settings.fps > 0.0 { project.settings.fps } else { 30.0 };
+        let clip_len = (layout.end - layout.start).max(0.1);
+        let offset = (t - layout.start).clamp(0.0, (clip_len - 1.0 / fps).max(0.0));
+        let chain = slide_video_chain(0, slide, clip_len, w, h, fps);
+        args.extend([
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            slide_lavfi_spec(slide, w, h, fps),
+            "-filter_complex".into(),
+            format!("{chain},trim=start={},setpts=PTS-STARTPTS[cover]", fmt(offset)),
+            "-map".into(),
+            "[cover]".into(),
+            "-frames:v".into(),
+            "1".into(),
+        ]);
+    } else {
+        let media = project
+            .media_for(&clip.media_id)
+            .ok_or_else(|| anyhow!("Clip references media that is no longer in the project."))?;
+        let rotation = clip.effective_rotation();
+        let blur = should_blur_background_rotated(
+            media,
+            rotation,
+            w,
+            h,
+            project.settings.blur_vertical_background,
+        );
+
+        if !media.is_image() {
+            let speed = clip.effective_speed();
+            let raw_src_time = clip.in_point + (t - layout.start).max(0.0) * speed;
+            // Back off slightly from exact `out_point` so seeking at timeline end still decodes a frame.
+            let max_src = (clip.out_point - 0.001).max(clip.in_point);
+            let src_time = raw_src_time.clamp(clip.in_point, max_src);
+            args.push("-ss".into());
+            args.push(fmt(src_time));
+        }
+        args.push("-i".into());
+        args.push(media.path.clone());
+        args.push("-frames:v".into());
+        args.push("1".into());
+
+        if blur {
+            let rot = rotation_filter(rotation)
+                .map(|r| format!("{r},"))
+                .unwrap_or_default();
+            let prefix = format!("[0:v:0]{rot}");
+            let fitted = fit_canvas_chain(&prefix, w, h, true, "cover");
+            args.push("-filter_complex".into());
+            args.push(format!("{fitted}[cover]"));
+            args.push("-map".into());
+            args.push("[cover]".into());
+        } else {
+            let mut vf_parts: Vec<String> = Vec::new();
+            if let Some(rot) = rotation_filter(rotation) {
+                vf_parts.push(rot.to_string());
+            }
+            vf_parts.push(format!(
+                "scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+            ));
+            args.push("-vf".into());
+            args.push(vf_parts.join(","));
+        }
+    }
 
     let lower = output_path.to_ascii_lowercase();
     if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
@@ -406,24 +452,50 @@ pub fn build_export_args(
     let mut silent_inputs: Vec<Option<usize>> = Vec::new();
 
     for clip in &project.timeline {
+        if let Some(slide) = clip.slide.as_ref() {
+            args.push("-f".into());
+            args.push("lavfi".into());
+            args.push("-i".into());
+            args.push(slide_lavfi_spec(slide, w, h, fps));
+            clip_inputs.push(input_index);
+            input_index += 1;
+            continue;
+        }
+
         let media = project
             .media_for(&clip.media_id)
             .ok_or_else(|| anyhow!("Clip references media that is no longer in the project."))?;
 
-        // `-hwaccel` is an input option, so it must be repeated before each -i.
-        if settings.use_nvdec {
-            args.push("-hwaccel".into());
-            args.push("cuda".into());
+        if media.is_image() {
+            args.push("-loop".into());
+            args.push("1".into());
+            args.push("-framerate".into());
+            args.push(fmt(fps));
+            args.push("-t".into());
+            args.push(fmt(clip.duration()));
+            args.push("-i".into());
+            args.push(media.path.clone());
+        } else {
+            // `-hwaccel` is an input option, so it must be repeated before each -i.
+            if settings.use_nvdec {
+                args.push("-hwaccel".into());
+                args.push("cuda".into());
+            }
+            args.push("-i".into());
+            args.push(media.path.clone());
         }
-        args.push("-i".into());
-        args.push(media.path.clone());
         clip_inputs.push(input_index);
         input_index += 1;
     }
 
     for clip in &project.timeline {
-        let media = project.media_for(&clip.media_id).unwrap();
-        if media.has_audio && !clip.muted {
+        let has_real_audio = if clip.is_slide() {
+            false
+        } else {
+            let media = project.media_for(&clip.media_id).unwrap();
+            !media.is_image() && media.has_audio && !clip.muted
+        };
+        if has_real_audio {
             silent_inputs.push(None);
         } else {
             args.push("-f".into());
@@ -455,23 +527,55 @@ pub fn build_export_args(
     for (i, clip) in project.timeline.iter().enumerate() {
         let src = clip_inputs[i];
         let dur = clip.duration();
-        let speed_v = video_speed_suffix(clip);
-        let rot_v = rotation_filter(clip.effective_rotation())
-            .map(|r| format!(",{r}"))
-            .unwrap_or_default();
-        // scale+pad rather than a bare scale so mixed aspect ratios letterbox
-        // instead of stretching. setsar/settb/fps satisfy xfade's requirement
-        // that both inputs share size, SAR, timebase and a constant frame rate.
-        graph.push(format!(
-            "[{src}:v:0]trim=start={}:end={},setpts=PTS-STARTPTS{speed_v},fps={}{rot_v},\
-scale={w}:{h}:force_original_aspect_ratio=decrease,\
-pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,trim=start=0:end={},setpts=PTS-STARTPTS,\
-format={work_format},settb=AVTB[v{i}]",
-            fmt(clip.in_point),
-            fmt(clip.out_point),
-            fmt(fps),
-            fmt(dur),
-        ));
+
+        if let Some(slide) = clip.slide.as_ref() {
+            let chain = slide_video_chain(src, slide, dur, w, h, fps);
+            graph.push(format!("{chain},format={work_format}[v{i}]"));
+        } else {
+            let media = project.media_for(&clip.media_id).unwrap();
+            let rotation = clip.effective_rotation();
+            let rot_v = rotation_filter(rotation)
+                .map(|r| format!(",{r}"))
+                .unwrap_or_default();
+            let blur = should_blur_background_rotated(
+                media,
+                rotation,
+                w,
+                h,
+                project.settings.blur_vertical_background,
+            );
+            if media.is_image() {
+                let chain = image_video_chain_rotated(
+                    src,
+                    dur,
+                    w,
+                    h,
+                    fps,
+                    clip.ken_burns,
+                    blur,
+                    &format!("i{i}"),
+                    &rot_v,
+                );
+                graph.push(format!("{chain},format={work_format}[v{i}]"));
+            } else {
+                // Speed and manual rotation are applied before scale+pad (or
+                // blurred backdrop fill) so mixed aspect ratios never stretch.
+                // setsar/settb/fps satisfy xfade's requirement that both
+                // inputs share size, SAR, timebase and constant fps.
+                let speed_v = video_speed_suffix(clip);
+                let prefix = format!(
+                    "[{src}:v:0]trim=start={}:end={},setpts=PTS-STARTPTS{speed_v},fps={}{rot_v},",
+                    fmt(clip.in_point),
+                    fmt(clip.out_point),
+                    fmt(fps),
+                );
+                let fitted = fit_canvas_chain(&prefix, w, h, blur, &format!("i{i}"));
+                graph.push(format!(
+                    "{fitted},trim=start=0:end={},setpts=PTS-STARTPTS,format={work_format},settb=AVTB[v{i}]",
+                    fmt(dur)
+                ));
+            }
+        }
 
         let a_fx = clip_audio_effects(clip);
         match silent_inputs[i] {
@@ -599,6 +703,7 @@ mod tests {
             id: id.into(),
             path: format!("C:\\video\\{id}.mp4"),
             file_name: format!("{id}.mp4"),
+            kind: crate::project::MediaKind::Video,
             proxy_path: None,
             thumbnail_path: None,
             duration: 60.0,
@@ -622,6 +727,8 @@ mod tests {
             volume: 1.0,
             rotation: 0,
             speed: 1.0,
+            ken_burns: false,
+            slide: None,
         }
     }
 
@@ -1207,5 +1314,130 @@ mod tests {
 
         // Rejects empty timeline.
         assert!(capture_frame_args(&Project::default(), 0.0, "out.png").is_err());
+    }
+
+    #[test]
+    fn capture_frame_args_handles_slides_and_photos() {
+        let mut p = Project::default();
+        p.settings.width = 1920;
+        p.settings.height = 1080;
+        p.media.push(MediaItem {
+            id: "p0".into(),
+            path: "C:\\photos\\img.jpg".into(),
+            file_name: "img.jpg".into(),
+            kind: crate::project::MediaKind::Image,
+            proxy_path: None,
+            thumbnail_path: None,
+            duration: 4.0,
+            width: 4000,
+            height: 3000,
+            fps: 0.0,
+            has_audio: false,
+            rotation: 0,
+            video_codec: "mjpeg".into(),
+            creation_time: None,
+        });
+        let mut slide = clip("s0", "", 3.0);
+        slide.slide = Some(crate::project::SlideConfig {
+            title: "Hello".into(),
+            subtitle: String::new(),
+            theme: "ocean".into(),
+            fade_in: 0.5,
+            fade_out: 0.5,
+        });
+        p.timeline.push(slide);
+        let mut photo = clip("c1", "p0", 4.0);
+        photo.rotation = 90;
+        p.timeline.push(photo);
+        p.default_transition.enabled = false;
+
+        let s = capture_frame_args(&p, 1.0, "cover.png").unwrap();
+        assert!(s.iter().any(|a| a.contains("gradients=")));
+        assert!(s.iter().any(|a| a == "[cover]"));
+        assert!(!s.iter().any(|a| a == "-ss"));
+
+        let ph = capture_frame_args(&p, 5.0, "cover.png").unwrap();
+        assert!(!ph.iter().any(|a| a == "-ss"));
+        assert!(ph.iter().any(|a| a.ends_with("img.jpg")));
+        let vf = ph.iter().position(|a| a == "-vf").unwrap();
+        assert!(ph[vf + 1].starts_with("transpose=1,scale=1920:1080:"));
+    }
+
+    #[test]
+    fn single_graph_supports_slides_photos_ken_burns_and_vertical_blur() {
+        let mut p = Project::default();
+        p.settings.blur_vertical_background = true;
+
+        let mut portrait_vid = media("v0", true);
+        portrait_vid.width = 1080;
+        portrait_vid.height = 1920;
+
+        let portrait_img = MediaItem {
+            id: "p0".into(),
+            path: "C:\\photos\\img.png".into(),
+            file_name: "img.png".into(),
+            kind: crate::project::MediaKind::Image,
+            proxy_path: None,
+            thumbnail_path: None,
+            duration: 4.0,
+            width: 1080,
+            height: 1920,
+            fps: 0.0,
+            has_audio: false,
+            rotation: 0,
+            video_codec: "png".into(),
+            creation_time: None,
+        };
+
+        p.media.push(portrait_vid);
+        p.media.push(portrait_img);
+
+        p.timeline.push(Clip {
+            id: "c0".into(),
+            media_id: String::new(),
+            in_point: 0.0,
+            out_point: 3.0,
+            muted: true,
+            volume: 1.0,
+            rotation: 0,
+            speed: 1.0,
+            ken_burns: false,
+            slide: Some(crate::project::SlideConfig {
+                title: "Intro Slide".into(),
+                subtitle: "Subtitle".into(),
+                theme: "sunset".into(),
+                fade_in: 0.5,
+                fade_out: 0.5,
+            }),
+        });
+        p.timeline.push(clip("c1", "v0", 4.0));
+        p.timeline.push(Clip {
+            id: "c2".into(),
+            media_id: "p0".into(),
+            in_point: 0.0,
+            out_point: 4.0,
+            muted: false,
+            volume: 1.0,
+            rotation: 0,
+            speed: 1.0,
+            ken_burns: true,
+            slide: None,
+        });
+
+        let r = resolve_timeline(&p);
+        let settings = ExportSettings {
+            use_nvdec: true,
+            ..Default::default()
+        };
+        let built = build_export_args(&p, &r, &hw_caps(), &settings).unwrap();
+        let g = graph_of(&built.args);
+
+        assert_eq!(built.args.iter().filter(|a| *a == "-hwaccel").count(), 1);
+        assert!(built.args.iter().any(|a| a.contains("gradients=")));
+        assert!(built.args.iter().any(|a| a == "-loop"));
+        assert!(g.contains("drawtext="), "{g}");
+        assert!(g.contains("gblur=sigma=28"), "{g}");
+        assert!(g.contains("zoompan=z='1+0.08*on/119'"), "{g}");
+        assert!((built.total_duration - 9.0).abs() < 1e-9);
     }
 }

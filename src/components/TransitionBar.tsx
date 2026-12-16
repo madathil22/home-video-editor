@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
 import { useEditor } from "@/state/projectStore";
 import { CURATED_TRANSITIONS } from "@/types/project";
-import { RotateCcwIcon, ScissorsIcon, SparklesIcon, WandIcon } from "./Icons";
+import { RotateCcwIcon, ScissorsIcon, ShuffleIcon, SparklesIcon, WandIcon } from "./Icons";
 
 export default function TransitionBar() {
   const project = useEditor((s) => s.project);
   const resolved = useEditor((s) => s.resolved);
   const caps = useEditor((s) => s.caps);
   const applyToAll = useEditor((s) => s.applyTransitionToAll);
+  const randomizeTransitions = useEditor((s) => s.randomizeTransitions);
   const setEnabled = useEditor((s) => s.setTransitionsEnabled);
   const clearAllOverrides = useEditor((s) => s.clearAllOverrides);
   const showToast = useEditor((s) => s.showToast);
@@ -108,6 +109,28 @@ export default function TransitionBar() {
       >
         <SparklesIcon className="w-3.5 h-3.5" />
         <span>Apply to all</span>
+      </button>
+
+      <button
+        className="btn text-xs py-1 shrink-0"
+        disabled={disabled || options.length === 0}
+        onClick={() => {
+          const count = randomizeTransitions([...options], duration);
+          if (count > 0) {
+            showToast(
+              "info",
+              `Randomized ${count} transition${count === 1 ? "" : "s"} using ${
+                showAll ? `all ${options.length}` : `${options.length} curated`
+              } styles.`
+            );
+          }
+        }}
+        title={`Assign a different transition from the ${
+          showAll ? `full (${options.length})` : `curated (${options.length})`
+        } list to each boundary without back-to-back repeats`}
+      >
+        <ShuffleIcon className="w-3.5 h-3.5 text-violet-400" />
+        <span>Randomize</span>
       </button>
 
       <button

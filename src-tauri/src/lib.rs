@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod disk;
 pub mod ffmpeg;
 pub mod project;
 
@@ -22,6 +23,7 @@ pub fn run() {
             commands::generate_proxy,
             commands::resolve_project,
             commands::plan_export,
+            commands::check_export_disk_space,
             commands::start_export,
             commands::cancel_export,
             commands::save_project,

@@ -7,7 +7,8 @@ use hve_lib::ffmpeg::filtergraph::{
 };
 use hve_lib::ffmpeg::segmented::{chunk_args, concat_args, concat_list, plan_chunks};
 use hve_lib::project::{
-    resolve_timeline, Clip, MediaItem, MusicTrack, Project, ProjectSettings, TransitionSpec,
+    resolve_timeline, Clip, MediaItem, MediaKind, MusicTrack, Project, ProjectSettings,
+    TransitionSpec,
 };
 
 struct TempDir(PathBuf);
@@ -161,6 +162,7 @@ fn real_ffmpeg_smoke_volume_loudnorm_ducking_rotation_speed_and_cover() {
         id: id.into(),
         path: path.to_string_lossy().to_string(),
         file_name: path.file_name().unwrap().to_string_lossy().to_string(),
+        kind: MediaKind::Video,
         proxy_path: None,
         thumbnail_path: None,
         duration: dur,
@@ -180,6 +182,7 @@ fn real_ffmpeg_smoke_volume_loudnorm_ducking_rotation_speed_and_cover() {
             height: 360,
             fps: 30.0,
             normalize_audio: true,
+            blur_vertical_background: false,
         },
         media: vec![
             make_media("m0", &c0_path, 4.0),
@@ -197,6 +200,8 @@ fn real_ffmpeg_smoke_volume_loudnorm_ducking_rotation_speed_and_cover() {
                 volume: 1.6,
                 rotation: 90,
                 speed: 0.5,
+                ken_burns: false,
+                slide: None,
             },
             // 8s @ 2x = 4s timeline, rotated 180 deg, volume 50%
             Clip {
@@ -208,6 +213,8 @@ fn real_ffmpeg_smoke_volume_loudnorm_ducking_rotation_speed_and_cover() {
                 volume: 0.5,
                 rotation: 180,
                 speed: 2.0,
+                ken_burns: false,
+                slide: None,
             },
             // 8s @ 4x = 2s timeline, rotated 270 deg, volume 100%
             Clip {
@@ -219,6 +226,8 @@ fn real_ffmpeg_smoke_volume_loudnorm_ducking_rotation_speed_and_cover() {
                 volume: 1.0,
                 rotation: 270,
                 speed: 4.0,
+                ken_burns: false,
+                slide: None,
             },
         ],
         default_transition: TransitionSpec {

@@ -6,6 +6,16 @@ use serde::{Deserialize, Serialize};
 pub const MIN_TRANSITION_SECS: f64 = 0.2;
 
 pub const PROJECT_VERSION: u32 = 1;
+pub const DEFAULT_SLIDE_DURATION: f64 = 4.0;
+pub const DEFAULT_SLIDE_FADE: f64 = 0.5;
+
+fn default_slide_theme() -> String {
+    "midnight".into()
+}
+
+fn default_slide_fade() -> f64 {
+    DEFAULT_SLIDE_FADE
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -15,6 +25,10 @@ pub struct ProjectSettings {
     pub fps: f64,
     #[serde(default)]
     pub normalize_audio: bool,
+    /// When enabled, portrait or narrower clips on a wider output canvas get a
+    /// soft blurred, zoomed backdrop instead of black sidebars.
+    #[serde(default)]
+    pub blur_vertical_background: bool,
 }
 
 impl Default for ProjectSettings {
@@ -24,8 +38,17 @@ impl Default for ProjectSettings {
             height: 2160,
             fps: 30.0,
             normalize_audio: false,
+            blur_vertical_background: false,
         }
     }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaKind {
+    #[default]
+    Video,
+    Image,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -34,6 +57,8 @@ pub struct MediaItem {
     pub id: String,
     pub path: String,
     pub file_name: String,
+    #[serde(default)]
+    pub kind: MediaKind,
     #[serde(default)]
     pub proxy_path: Option<String>,
     #[serde(default)]
@@ -64,6 +89,29 @@ fn default_speed() -> f64 {
     1.0
 }
 
+impl MediaItem {
+    pub fn is_image(&self) -> bool {
+        matches!(self.kind, MediaKind::Image)
+    }
+}
+
+/// Configuration for a generated Title, Chapter, or Ending slide placed
+/// directly on the timeline.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SlideConfig {
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    /// Visual style preset: `"midnight"`, `"sunset"`, `"ocean"`, or `"cinema"`.
+    #[serde(default = "default_slide_theme")]
+    pub theme: String,
+    #[serde(default = "default_slide_fade")]
+    pub fade_in: f64,
+    #[serde(default = "default_slide_fade")]
+    pub fade_out: f64,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Clip {
@@ -81,6 +129,13 @@ pub struct Clip {
     /// Playback speed preset: `0.5`, `1.0`, `2.0`, or `4.0`.
     #[serde(default = "default_speed")]
     pub speed: f64,
+    /// Subtle slow zoom (`1.0 -> 1.08`) applied to still photo clips.
+    #[serde(default)]
+    pub ken_burns: bool,
+    /// When set, this clip renders a generated title/chapter/ending slide
+    /// instead of referencing a media file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slide: Option<SlideConfig>,
 }
 
 impl Clip {
@@ -90,8 +145,9 @@ impl Clip {
     }
 
     /// Playback speed clamped/snapped to the supported presets (`0.5`, `1.0`, `2.0`, `4.0`).
+    /// Generated slides always play at `1.0`.
     pub fn effective_speed(&self) -> f64 {
-        if !self.speed.is_finite() || self.speed <= 0.0 {
+        if self.is_slide() || !self.speed.is_finite() || self.speed <= 0.0 {
             return 1.0;
         }
         let clamped = self.speed.clamp(0.5, 4.0);
@@ -128,6 +184,10 @@ impl Clip {
     /// Effective duration on the output timeline: `(out_point - in_point) / speed`.
     pub fn duration(&self) -> f64 {
         self.source_duration() / self.effective_speed()
+    }
+
+    pub fn is_slide(&self) -> bool {
+        self.slide.is_some()
     }
 }
 
@@ -386,6 +446,8 @@ mod tests {
             volume: 1.0,
             rotation: 0,
             speed: 1.0,
+            ken_burns: false,
+            slide: None,
         }
     }
 
@@ -592,5 +654,107 @@ mod tests {
         assert!((c.effective_speed() - 4.0).abs() < 1e-9);
         c.speed = 0.0;
         assert!((c.effective_speed() - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn deserializes_legacy_project_json_with_safe_defaults() {
+        // Simulates an older .hveproj file written before slides, photos,
+        // Ken Burns, and vertical blurred background existed.
+        let legacy = serde_json::json!({
+            "version": 1,
+            "settings": { "width": 3840, "height": 2160, "fps": 30.0 },
+            "media": [{
+                "id": "m1",
+                "path": "C:\\video\\clip.mp4",
+                "fileName": "clip.mp4",
+                "duration": 12.0,
+                "width": 1920,
+                "height": 1080,
+                "fps": 30.0,
+                "hasAudio": true
+            }],
+            "timeline": [{
+                "id": "c1",
+                "mediaId": "m1",
+                "inPoint": 0.0,
+                "outPoint": 12.0
+            }],
+            "defaultTransition": { "kind": "fade", "duration": 1.0, "enabled": true }
+        });
+
+        let project: Project = serde_json::from_value(legacy).unwrap();
+        assert!(!project.settings.blur_vertical_background);
+        assert_eq!(project.media[0].kind, MediaKind::Video);
+        assert!(!project.media[0].is_image());
+        assert!(!project.timeline[0].ken_burns);
+        assert!(project.timeline[0].slide.is_none());
+        assert!(!project.timeline[0].is_slide());
+    }
+
+    #[test]
+    fn round_trips_slides_photos_and_vertical_blur() {
+        let mut p = Project::default();
+        p.settings.blur_vertical_background = true;
+        p.media.push(MediaItem {
+            id: "photo-1".into(),
+            path: "C:\\photos\\trip.jpg".into(),
+            file_name: "trip.jpg".into(),
+            kind: MediaKind::Image,
+            proxy_path: None,
+            thumbnail_path: None,
+            duration: 4.0,
+            width: 3024,
+            height: 4032,
+            fps: 0.0,
+            has_audio: false,
+            rotation: 0,
+            video_codec: "mjpeg".into(),
+            creation_time: None,
+        });
+        p.timeline.push(Clip {
+            id: "s1".into(),
+            media_id: String::new(),
+            in_point: 0.0,
+            out_point: 4.0,
+            muted: true,
+            volume: 1.0,
+            rotation: 0,
+            speed: 1.0,
+            ken_burns: false,
+            slide: Some(SlideConfig {
+                title: "Day 2 — Yellowstone".into(),
+                subtitle: "Grand Prismatic".into(),
+                theme: "ocean".into(),
+                fade_in: 0.5,
+                fade_out: 0.5,
+            }),
+        });
+        p.timeline.push(Clip {
+            id: "p1".into(),
+            media_id: "photo-1".into(),
+            in_point: 0.0,
+            out_point: 5.0,
+            muted: false,
+            volume: 1.0,
+            rotation: 0,
+            speed: 1.0,
+            ken_burns: true,
+            slide: None,
+        });
+
+        let json = serde_json::to_string(&p).unwrap();
+        let restored: Project = serde_json::from_str(&json).unwrap();
+        assert!(restored.settings.blur_vertical_background);
+        assert!(restored.media[0].is_image());
+        assert!(restored.timeline[0].is_slide());
+        assert_eq!(
+            restored.timeline[0].slide.as_ref().unwrap().title,
+            "Day 2 — Yellowstone"
+        );
+        assert!(restored.timeline[1].ken_burns);
+
+        let r = resolve_timeline(&restored);
+        // 4.0 + 5.0 - 1.0 fade transition = 8.0s
+        assert!((r.total_duration - 8.0).abs() < 1e-9);
     }
 }

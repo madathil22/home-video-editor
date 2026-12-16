@@ -3,6 +3,7 @@ import type {
   AudioInfo,
   CacheStats,
   Capabilities,
+  DiskSpaceReport,
   ExportPlan,
   ExportSettings,
   MediaItem,
@@ -29,6 +30,19 @@ export const resolveProject = (project: Project) =>
 
 export const planExport = (project: Project, settings: ExportSettings) =>
   invoke<ExportPlan>("plan_export", { project, settings });
+
+export const checkExportDiskSpace = (
+  outputPath: string,
+  durationSecs: number,
+  bitrateMbps: number,
+  audioBitrateKbps: number
+) =>
+  invoke<DiskSpaceReport>("check_export_disk_space", {
+    outputPath,
+    durationSecs,
+    bitrateMbps,
+    audioBitrateKbps,
+  });
 
 export const startExport = (project: Project, settings: ExportSettings) =>
   invoke<void>("start_export", { project, settings });
