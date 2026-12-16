@@ -21,8 +21,10 @@ export default function TransitionMarker({
   if (!boundary.transition) {
     return (
       <div
-        className={`absolute top-0 h-full w-1 -ml-0.5 cursor-pointer z-30 ${
-          selected ? "bg-accent" : "bg-neutral-600 hover:bg-neutral-400"
+        className={`absolute top-0 h-full w-1.5 -ml-[3px] cursor-pointer z-30 transition-all ${
+          selected
+            ? "bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.9)]"
+            : "bg-slate-600/80 hover:bg-violet-400"
         }`}
         style={{ left: next.start * zoom }}
         onMouseDown={(e) => {
@@ -43,9 +45,13 @@ export default function TransitionMarker({
 
   return (
     <div
-      className={`absolute top-0 h-full cursor-pointer z-30 border-x
-                  bg-[repeating-linear-gradient(45deg,rgba(79,140,255,0.34)_0_6px,rgba(79,140,255,0.13)_6px_12px)]
-                  ${selected ? "border-accent ring-1 ring-accent" : "border-accent/50 hover:border-accent"}`}
+      className={`absolute top-0 h-full cursor-pointer z-30 border-x backdrop-blur-[1px] transition-all
+                  bg-[repeating-linear-gradient(45deg,rgba(34,211,238,0.28)_0_6px,rgba(168,85,247,0.22)_6px_12px)]
+                  ${
+                    selected
+                      ? "border-cyan-300 ring-1 ring-cyan-400 shadow-neon-cyan"
+                      : "border-cyan-400/45 hover:border-cyan-300"
+                  }`}
       style={{ left: next.start * zoom, width }}
       onMouseDown={(e) => {
         e.stopPropagation();
@@ -58,15 +64,16 @@ export default function TransitionMarker({
       }`}
     >
       {!narrow && (
-        <div className="absolute inset-0 grid place-items-center">
-          <span className="text-[9px] text-blue-100 drop-shadow px-1 truncate">
+        <div className="absolute inset-0 grid place-items-center px-1">
+          <span className="text-[9px] font-medium text-cyan-100 bg-panel/80 border border-cyan-300/30
+                           rounded-full px-1.5 py-0.5 truncate max-w-full shadow">
             {boundary.transition.kind}
           </span>
         </div>
       )}
       {boundary.clamped && (
         <div
-          className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-amber-400"
+          className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.95)]"
           title="Shortened to fit"
         />
       )}

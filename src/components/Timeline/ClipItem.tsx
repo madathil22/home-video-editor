@@ -1,6 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { formatTime } from "@/lib/format";
 import type { Clip, MediaItem, ResolvedClip } from "@/types/project";
+import { Volume2Icon, VolumeXIcon } from "../Icons";
 
 export default function ClipItem({
   clip,
@@ -28,13 +29,15 @@ export default function ClipItem({
 
   return (
     <div
-      className={`absolute top-0 h-full rounded overflow-hidden border-2 transition-colors ${
-        selected ? "border-accent z-20" : "border-transparent hover:border-neutral-600 z-10"
+      className={`group absolute top-0 h-full rounded-lg overflow-hidden border transition-all duration-150 ${
+        selected
+          ? "border-cyan-400 shadow-neon-cyan ring-1 ring-cyan-400/50 z-20"
+          : "border-slate-700/70 hover:border-cyan-400/50 z-10"
       }`}
       style={{ left: layout.start * zoom, width }}
       onMouseDown={(e) => {
-        // Trim handles manage their own drag; the body starts a reorder.
-        if ((e.target as HTMLElement).dataset.handle) return;
+        // Trim handles and mute buttons manage their own interactions.
+        if ((e.target as HTMLElement).closest("[data-handle]")) return;
         onSelect(e.ctrlKey || e.metaKey || e.shiftKey);
         onStartMove(e);
       }}
@@ -44,41 +47,60 @@ export default function ClipItem({
         {media?.thumbnailPath && (
           <img
             src={convertFileSrc(media.thumbnailPath)}
-            className="w-full h-full object-cover opacity-45"
+            className="w-full h-full object-cover opacity-55 group-hover:opacity-65 transition-opacity"
             alt=""
             draggable={false}
           />
         )}
       </div>
 
-      <div className="absolute inset-0 bg-gradient-to-b from-black/10 to-black/50" />
+      <div className="absolute inset-0 bg-gradient-to-b from-slate-950/35 via-transparent to-slate-950/85" />
+      <div
+        className={`absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-cyan-400 via-sky-400 to-violet-500 ${
+          selected ? "opacity-100" : "opacity-55 group-hover:opacity-90"
+        }`}
+      />
 
       {!narrow && (
-        <div className="absolute inset-x-0 top-0 px-1.5 py-0.5 flex items-center gap-1">
-          <span className="truncate text-[11px] text-neutral-100 drop-shadow">
+        <div className="absolute inset-x-0 top-1 px-2 flex items-center gap-1">
+          <span className="truncate text-[11px] font-medium text-slate-100 drop-shadow">
             {media?.fileName ?? "missing"}
           </span>
         </div>
       )}
 
-      <div className="absolute inset-x-0 bottom-0 px-1.5 py-0.5 flex items-center justify-between">
-        <span className="text-[10px] text-neutral-300 tabular-nums drop-shadow">
+      <div className="absolute inset-x-0 bottom-1 px-1.5 flex items-center justify-between gap-1">
+        <span className="px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-sm text-[10px] font-mono text-slate-200 tabular-nums">
           {formatTime(layout.duration)}
         </span>
         {!narrow && (
           <button
             data-handle="mute"
-            className={`text-[10px] px-1 rounded ${
-              clip.muted ? "text-red-400" : "text-neutral-400 hover:text-neutral-200"
+            className={`p-1 rounded bg-black/55 backdrop-blur-sm transition-colors ${
+              clip.muted
+                ? "text-rose-400 hover:text-rose-300"
+                : media?.hasAudio
+                  ? "text-slate-300 hover:text-cyan-300"
+                  : "text-slate-600"
             }`}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               onToggleMute();
             }}
-            title={clip.muted ? "Clip audio is muted" : "Mute this clip's audio"}
+            title={
+              clip.muted
+                ? "Clip audio is muted"
+                : media?.hasAudio
+                  ? "Mute this clip's audio"
+                  : "No audio stream"
+            }
           >
-            {clip.muted ? "muted" : media?.hasAudio ? "audio" : "silent"}
+            {clip.muted || !media?.hasAudio ? (
+              <VolumeXIcon className="w-3 h-3" />
+            ) : (
+              <Volume2Icon className="w-3 h-3" />
+            )}
           </button>
         )}
       </div>
@@ -86,24 +108,28 @@ export default function ClipItem({
       {/* Trim handles */}
       <div
         data-handle="in"
-        className="absolute left-0 top-0 h-full w-2 cursor-ew-resize bg-white/0
-                   hover:bg-accent/60 active:bg-accent"
+        className="group/handle absolute left-0 top-0 h-full w-2.5 cursor-ew-resize
+                   hover:bg-cyan-400/25 active:bg-cyan-400/45 grid place-items-center transition-colors"
         onMouseDown={(e) => {
           e.stopPropagation();
           onStartTrim("in", e);
         }}
         title="Drag to trim the start"
-      />
+      >
+        <span className="w-0.5 h-6 rounded-full bg-white/25 group-hover/handle:bg-cyan-300 transition-colors" />
+      </div>
       <div
         data-handle="out"
-        className="absolute right-0 top-0 h-full w-2 cursor-ew-resize bg-white/0
-                   hover:bg-accent/60 active:bg-accent"
+        className="group/handle absolute right-0 top-0 h-full w-2.5 cursor-ew-resize
+                   hover:bg-cyan-400/25 active:bg-cyan-400/45 grid place-items-center transition-colors"
         onMouseDown={(e) => {
           e.stopPropagation();
           onStartTrim("out", e);
         }}
         title="Drag to trim the end"
-      />
+      >
+        <span className="w-0.5 h-6 rounded-full bg-white/25 group-hover/handle:bg-cyan-300 transition-colors" />
+      </div>
     </div>
   );
 }

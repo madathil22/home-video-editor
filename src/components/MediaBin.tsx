@@ -3,6 +3,13 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEditor } from "@/state/projectStore";
 import { formatTime } from "@/lib/format";
 import { importPaths, pickVideoFiles, pickVideoFolder } from "@/lib/import";
+import {
+  FilePlusIcon,
+  FilmIcon,
+  FolderPlusIcon,
+  LayersPlusIcon,
+  XIcon,
+} from "./Icons";
 
 const DRAG_THRESHOLD_PX = 6;
 
@@ -75,43 +82,61 @@ export default function MediaBin() {
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <div className="px-3 py-2 border-b border-edge flex items-center justify-between shrink-0">
-        <span className="text-[11px] uppercase tracking-wide text-neutral-400">
-          Clips {media.length > 0 && <span className="text-neutral-600">({media.length})</span>}
-        </span>
+      <div className="px-3 py-2.5 border-b border-edge flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-1.5">
+          <FilmIcon className="w-3.5 h-3.5 text-cyan-400" />
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+            Media Bin
+          </span>
+        </div>
+        {media.length > 0 && (
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold
+                           bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
+            {media.length}
+          </span>
+        )}
       </div>
 
-      <div className="p-2 flex gap-1.5 shrink-0">
-        <button className="btn flex-1 text-xs" onClick={() => void pickVideoFiles().then(importPaths)}>
-          Add files
+      <div className="p-2.5 flex gap-1.5 shrink-0">
+        <button className="btn flex-1 text-xs py-1.5" onClick={() => void pickVideoFiles().then(importPaths)}>
+          <FilePlusIcon className="w-3.5 h-3.5 text-cyan-400" />
+          <span>Add files</span>
         </button>
-        <button className="btn flex-1 text-xs" onClick={() => void pickVideoFolder().then(importPaths)}>
-          Add folder
+        <button className="btn flex-1 text-xs py-1.5" onClick={() => void pickVideoFolder().then(importPaths)}>
+          <FolderPlusIcon className="w-3.5 h-3.5 text-violet-400" />
+          <span>Add folder</span>
         </button>
       </div>
 
       {media.length > 0 && (
-        <div className="px-2 pb-2 shrink-0">
+        <div className="px-2.5 pb-2.5 shrink-0">
           <button
-            className="btn-primary w-full text-xs"
+            className="btn-primary w-full text-xs py-1.5"
             onClick={() => addToTimeline(media.map((m) => m.id))}
           >
-            Add all {media.length} to timeline
+            <LayersPlusIcon className="w-3.5 h-3.5" />
+            <span>Add all {media.length} to timeline</span>
           </button>
         </div>
       )}
 
       <div
-        className="flex-1 overflow-y-auto min-h-0 px-2 pb-2 space-y-1 select-none"
+        className="flex-1 overflow-y-auto min-h-0 px-2.5 pb-2.5 space-y-1.5 select-none"
         onClick={(e) => {
           if (e.target === e.currentTarget) clearMediaSelection();
         }}
       >
         {media.length === 0 && (
-          <div className="text-neutral-500 text-xs text-center px-3 py-10 leading-relaxed">
-            Drop your clips here,
-            <br />
-            or use the buttons above.
+          <div className="mt-2 rounded-xl border border-dashed border-edge bg-panelAlt/35 px-4 py-9
+                          text-center flex flex-col items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-violet-500/20
+                            border border-cyan-400/30 grid place-items-center text-cyan-300">
+              <FilmIcon className="w-5 h-5" />
+            </div>
+            <div className="text-xs font-medium text-slate-300">No clips imported</div>
+            <div className="text-[11px] text-slate-500 leading-relaxed">
+              Drop video files anywhere here, or use the buttons above.
+            </div>
           </div>
         )}
 
@@ -122,12 +147,11 @@ export default function MediaBin() {
           return (
             <div
               key={m.id}
-              className={`group flex gap-2 p-1.5 rounded bg-panelAlt border
-                         cursor-pointer transition-colors ${
-                           isSelected
-                             ? "border-accent"
-                             : "border-edge hover:border-neutral-600"
-                         }`}
+              className={`group flex gap-2 p-1.5 rounded-xl border cursor-pointer transition-all duration-150 ${
+                isSelected
+                  ? "border-cyan-400/80 bg-cyan-500/10 shadow-neon-cyan"
+                  : "bg-panelAlt/65 border-edge/90 hover:border-cyan-400/40 hover:bg-panelAlt"
+              }`}
               onMouseDown={(e) => onCardMouseDown(e, m.id)}
               onClick={(e) =>
                 selectMedia(m.id, e.shiftKey ? "range" : e.ctrlKey || e.metaKey ? "toggle" : "single")
@@ -135,51 +159,68 @@ export default function MediaBin() {
               onDoubleClick={() => addToTimeline([m.id])}
               title={`${m.path}\n\nDrag to the timeline, or double-click to add`}
             >
-              <div className="w-20 h-12 shrink-0 rounded overflow-hidden bg-black relative">
+              <div className="w-20 h-12 shrink-0 rounded-lg overflow-hidden bg-black relative ring-1 ring-white/10">
                 {m.thumbnailPath ? (
                   <img
                     src={convertFileSrc(m.thumbnailPath)}
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
                     alt=""
                   />
                 ) : (
-                  <div className="w-full h-full grid place-items-center text-[10px] text-neutral-600">
+                  <div className="w-full h-full grid place-items-center text-[10px] text-slate-600">
                     {status === "working" ? "…" : "—"}
                   </div>
                 )}
                 {used > 0 && (
-                  <div className="absolute top-0.5 left-0.5 bg-accent text-white text-[9px]
-                                  px-1 rounded leading-4">
+                  <div className="absolute top-0.5 left-0.5 bg-gradient-to-r from-cyan-500 to-violet-600
+                                  text-white text-[9px] font-semibold px-1.5 rounded-full leading-4 shadow">
                     {used}×
                   </div>
                 )}
+                <div className="absolute bottom-0.5 right-0.5 bg-black/75 backdrop-blur-sm
+                                text-[9px] font-mono text-slate-200 px-1 rounded">
+                  {formatTime(m.duration)}
+                </div>
               </div>
 
-              <div className="flex-1 min-w-0">
-                <div className="truncate text-xs text-neutral-200">{m.fileName}</div>
-                <div className="text-[11px] text-neutral-500">
-                  {formatTime(m.duration)} · {m.height}p
+              <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
+                <div className="truncate text-xs font-medium text-slate-100">{m.fileName}</div>
+                <div className="text-[10px] text-slate-400 font-mono">
+                  {m.height >= 2160 ? "4K" : `${m.height}p`}
                   {m.fps >= 1 && ` · ${Math.round(m.fps)}fps`}
                 </div>
-                <div className="text-[10px] mt-0.5">
-                  {status === "done" && <span className="text-emerald-500">ready</span>}
-                  {status === "working" && <span className="text-amber-500">preparing…</span>}
-                  {status === "pending" && <span className="text-neutral-600">queued</span>}
-                  {status === "error" && <span className="text-red-500">preview failed</span>}
-                  {!m.hasAudio && <span className="text-neutral-600 ml-1.5">no audio</span>}
+                <div className="flex items-center gap-1.5 text-[10px]">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      status === "done"
+                        ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]"
+                        : status === "working"
+                          ? "bg-amber-400 animate-pulse"
+                          : status === "error"
+                            ? "bg-rose-500"
+                            : "bg-slate-600"
+                    }`}
+                  />
+                  {status === "done" && <span className="text-emerald-400">ready</span>}
+                  {status === "working" && <span className="text-amber-300">preparing…</span>}
+                  {status === "pending" && <span className="text-slate-500">queued</span>}
+                  {status === "error" && <span className="text-rose-400">preview failed</span>}
+                  {!m.hasAudio && (
+                    <span className="text-slate-500 bg-white/5 px-1 rounded">muted</span>
+                  )}
                 </div>
               </div>
 
               <button
-                className="opacity-0 group-hover:opacity-100 text-neutral-500 hover:text-red-400
-                           px-1 transition-opacity self-start"
+                className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400
+                           p-0.5 rounded transition-all self-start"
                 title="Remove from project"
                 onClick={(e) => {
                   e.stopPropagation();
                   removeMedia(m.id);
                 }}
               >
-                ×
+                <XIcon className="w-3.5 h-3.5" />
               </button>
             </div>
           );
@@ -188,15 +229,16 @@ export default function MediaBin() {
 
       {mediaDrag && (
         <div
-          className="fixed z-[100] pointer-events-none w-20 h-12 rounded overflow-hidden bg-black
-                     border border-accent opacity-80"
-          style={{ left: mediaDrag.x + 8, top: mediaDrag.y + 8 }}
+          className="fixed z-[100] pointer-events-none w-24 h-14 rounded-xl overflow-hidden bg-black
+                     border-2 border-cyan-400 shadow-neon-cyan"
+          style={{ left: mediaDrag.x + 10, top: mediaDrag.y + 10 }}
         >
           {dragThumb && (
             <img src={convertFileSrc(dragThumb)} className="w-full h-full object-cover" alt="" />
           )}
           {mediaDrag.mediaIds.length > 1 && (
-            <div className="absolute bottom-0.5 right-0.5 bg-accent text-white text-[10px] px-1 rounded">
+            <div className="absolute bottom-1 right-1 bg-gradient-to-r from-cyan-500 to-violet-600
+                            text-white text-[10px] font-semibold px-1.5 rounded-full shadow">
               {mediaDrag.mediaIds.length}
             </div>
           )}

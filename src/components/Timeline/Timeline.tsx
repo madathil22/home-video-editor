@@ -6,6 +6,7 @@ import ClipItem from "./ClipItem";
 import Ruler from "./Ruler";
 import TransitionMarker from "./TransitionMarker";
 import MusicStrip from "./MusicStrip";
+import { SlidersIcon, ZoomInIcon, ZoomOutIcon } from "../Icons";
 
 const TRACK_HEIGHT = 84;
 
@@ -165,15 +166,26 @@ export default function Timeline() {
   };
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-[#101216]">
-      <div className="flex items-center gap-3 px-3 py-1.5 border-b border-edge shrink-0">
-        <span className="text-[11px] uppercase tracking-wide text-neutral-400">Timeline</span>
-        <span className="text-xs text-neutral-500 tabular-nums">
+    <div className="flex flex-col h-full min-h-0 bg-[#080a10]">
+      <div className="flex items-center gap-3 px-3.5 py-1.5 border-b border-edge bg-panel/90 shrink-0">
+        <div className="flex items-center gap-1.5">
+          <SlidersIcon className="w-3.5 h-3.5 text-cyan-400" />
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+            Timeline
+          </span>
+        </div>
+        <span className="px-2 py-0.5 rounded-full bg-panelAlt border border-edge text-[11px] font-mono text-slate-300 tabular-nums">
           {project.timeline.length} clip{project.timeline.length === 1 ? "" : "s"} ·{" "}
-          {formatTime(resolved.totalDuration)}
+          <span className="text-cyan-300">{formatTime(resolved.totalDuration)}</span>
         </span>
         <div className="flex-1" />
-        <span className="text-[11px] text-neutral-600">ctrl+scroll to zoom</span>
+        <div className="hidden sm:flex items-center gap-1 text-[10px] text-slate-500">
+          <kbd className="px-1.5 py-0.5 rounded bg-panelAlt border border-edge font-mono text-slate-400">
+            Ctrl+Scroll
+          </kbd>
+          <span>zoom</span>
+        </div>
+        <ZoomOutIcon className="w-3.5 h-3.5 text-slate-500" />
         <input
           type="range"
           min={4}
@@ -183,24 +195,25 @@ export default function Timeline() {
           onChange={(e) => setZoom(Number(e.target.value))}
           className="w-28"
         />
+        <ZoomInIcon className="w-3.5 h-3.5 text-slate-500" />
       </div>
 
       <div
         ref={scrollRef}
-        className="flex-1 overflow-x-auto overflow-y-hidden min-h-0"
+        className="flex-1 overflow-x-auto overflow-y-hidden min-h-0 studio-grid"
         onWheel={onWheel}
         onMouseDown={(e) => {
           if (e.target === e.currentTarget) clearSelection();
         }}
       >
-        <div style={{ width: contentWidth }} className="relative pb-2">
+        <div style={{ width: contentWidth }} className="relative pb-2.5">
           <div onMouseDown={seekFromEvent} className="cursor-pointer">
             <Ruler duration={resolved.totalDuration} zoom={zoom} width={contentWidth} />
           </div>
 
           <div
             ref={trackRef}
-            className="relative mt-2 mx-0"
+            className="relative mt-2.5 mx-0"
             style={{ height: TRACK_HEIGHT }}
             onMouseDown={(e) => {
               if (e.target === e.currentTarget) {
@@ -210,16 +223,21 @@ export default function Timeline() {
             }}
           >
             {project.timeline.length === 0 && (
-              <div className="absolute inset-0 grid place-items-center text-neutral-600 text-xs">
-                Drag clips here from the panel on the left to start building your video.
+              <div className="absolute inset-0 mx-3 rounded-xl border border-dashed border-edge/80
+                              bg-panelAlt/25 grid place-items-center text-slate-500 text-xs">
+                Drag clips here from the Media Bin to start building your video.
               </div>
             )}
 
             {dropX !== null && (
               <div
-                className="absolute top-0 bottom-0 w-0.5 bg-accent z-50 pointer-events-none"
+                className="absolute top-0 bottom-0 w-0.5 bg-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.95)]
+                           z-50 pointer-events-none"
                 style={{ left: dropX }}
-              />
+              >
+                <div className="w-2.5 h-2.5 -ml-[4px] -mt-1 bg-cyan-300 rotate-45 rounded-[1px] shadow-[0_0_8px_rgba(34,211,238,1)]" />
+                <div className="w-2.5 h-2.5 -ml-[4px] absolute -bottom-1 bg-cyan-300 rotate-45 rounded-[1px] shadow-[0_0_8px_rgba(34,211,238,1)]" />
+              </div>
             )}
 
             {resolved.clips.map((layout, i) => {
@@ -265,10 +283,10 @@ export default function Timeline() {
 
           {/* Playhead spans the ruler and both tracks. */}
           <div
-            className="absolute top-0 bottom-0 w-px bg-red-500 pointer-events-none z-40"
+            className="absolute top-0 bottom-0 w-[1.5px] bg-rose-500 shadow-neon-rose pointer-events-none z-40"
             style={{ left: playhead * zoom }}
           >
-            <div className="w-2.5 h-2.5 -ml-[5px] bg-red-500 rotate-45" />
+            <div className="w-3 h-3 -ml-[5.25px] bg-rose-500 rotate-45 rounded-[2px] border border-rose-200/80 shadow-neon-rose" />
           </div>
         </div>
       </div>

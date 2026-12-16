@@ -1,5 +1,6 @@
 import { useEditor } from "@/state/projectStore";
 import { formatTime } from "@/lib/format";
+import { FilmIcon, TrashIcon } from "../Icons";
 import { NumberField, Row, Section, Toggle } from "./fields";
 
 export default function ClipInspector() {
@@ -14,13 +15,18 @@ export default function ClipInspector() {
 
   if (selectedClipIds.length > 1) {
     return (
-      <Section title={`${selectedClipIds.length} clips selected`}>
+      <Section
+        title={`${selectedClipIds.length} clips selected`}
+        icon={<FilmIcon className="w-3.5 h-3.5 text-cyan-400" />}
+      >
         <button
-          className="w-full text-xs px-2 py-1 rounded bg-red-900/40 text-red-300
-                     hover:bg-red-900/70"
+          className="w-full inline-flex items-center justify-center gap-1.5 text-xs font-medium
+                     px-3 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/35 text-rose-300
+                     hover:bg-rose-500/25 hover:text-rose-200 transition-colors"
           onClick={deleteSelectedClips}
         >
-          Delete {selectedClipIds.length} clips
+          <TrashIcon className="w-3.5 h-3.5" />
+          <span>Delete {selectedClipIds.length} clips</span>
         </button>
       </Section>
     );
@@ -36,21 +42,25 @@ export default function ClipInspector() {
   return (
     <Section
       title="Clip"
+      icon={<FilmIcon className="w-3.5 h-3.5 text-cyan-400" />}
       action={
         <button
-          className="text-[11px] text-red-400 hover:text-red-300"
+          className="inline-flex items-center gap-1 text-[11px] text-rose-400 hover:text-rose-300 transition-colors"
           onClick={deleteSelectedClips}
         >
-          Delete
+          <TrashIcon className="w-3 h-3" />
+          <span>Delete</span>
         </button>
       }
     >
-      <div className="text-xs text-neutral-300 truncate" title={media?.path}>
-        {media?.fileName ?? "Missing file"}
-      </div>
-      <div className="text-[11px] text-neutral-600">
-        {media ? `${media.width}×${media.height} · ${media.fps.toFixed(2)} fps · ` : ""}
-        source {formatTime(media?.duration ?? 0)}
+      <div className="rounded-lg bg-panelAlt/65 border border-edge/80 px-2.5 py-2 space-y-0.5">
+        <div className="text-xs font-medium text-slate-100 truncate" title={media?.path}>
+          {media?.fileName ?? "Missing file"}
+        </div>
+        <div className="text-[10px] font-mono text-slate-400">
+          {media ? `${media.width}×${media.height} · ${media.fps.toFixed(2)} fps · ` : ""}
+          src {formatTime(media?.duration ?? 0)}
+        </div>
       </div>
 
       <Row label="In">
@@ -72,11 +82,13 @@ export default function ClipInspector() {
         />
       </Row>
       <Row label="Length">
-        <span className="text-xs text-neutral-300 tabular-nums">{formatTime(length)}</span>
+        <span className="text-xs font-mono text-cyan-300 tabular-nums">{formatTime(length)}</span>
       </Row>
       {layout && (
         <Row label="Starts at">
-          <span className="text-xs text-neutral-500 tabular-nums">{formatTime(layout.start)}</span>
+          <span className="text-xs font-mono text-slate-400 tabular-nums">
+            {formatTime(layout.start)}
+          </span>
         </Row>
       )}
 

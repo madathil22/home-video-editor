@@ -1,5 +1,6 @@
 import { useEditor } from "@/state/projectStore";
 import { formatTime } from "@/lib/format";
+import { CpuChipIcon, InfoIcon, SlidersIcon } from "../Icons";
 import ClipInspector from "./ClipInspector";
 import TransitionInspector from "./TransitionInspector";
 import MusicInspector from "./MusicInspector";
@@ -14,40 +15,86 @@ export default function Inspector() {
   );
 
   return (
-    <div className="h-full overflow-y-auto bg-panel">
+    <div className="h-full overflow-y-auto">
       <ClipInspector />
       <TransitionInspector />
 
       {!hasSelection && (
-        <Section title="Nothing selected">
-          <p className="text-[11px] text-neutral-600 leading-snug">
-            Click a clip to trim it, or click a boundary between two clips to change just that
-            transition.
-          </p>
+        <Section
+          title="Selection"
+          icon={<SlidersIcon className="w-3.5 h-3.5 text-slate-500" />}
+        >
+          <div className="rounded-xl bg-panelAlt/50 border border-edge/80 p-3 flex gap-2.5 items-start">
+            <InfoIcon className="w-4 h-4 text-cyan-400/80 mt-0.5" />
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Click a clip to trim or mute it, or click any boundary between two clips to override
+              that transition.
+            </p>
+          </div>
         </Section>
       )}
 
       <MusicInspector />
 
-      <Section title="Project">
-        <div className="text-[11px] text-neutral-500 space-y-1">
-          <div>
-            {settings.width}×{settings.height} · {settings.fps} fps
+      <Section
+        title="Project"
+        icon={<CpuChipIcon className="w-3.5 h-3.5 text-cyan-400" />}
+      >
+        <div className="grid grid-cols-2 gap-1.5">
+          <div className="rounded-lg bg-panelAlt/70 border border-edge/80 px-2.5 py-1.5">
+            <div className="text-[9px] uppercase tracking-wider text-slate-500">Resolution</div>
+            <div className="text-xs font-mono text-slate-200 tabular-nums">
+              {settings.width}×{settings.height}
+            </div>
           </div>
-          <div>
-            {resolved.clips.length} clips · {formatTime(resolved.totalDuration)}
+          <div className="rounded-lg bg-panelAlt/70 border border-edge/80 px-2.5 py-1.5">
+            <div className="text-[9px] uppercase tracking-wider text-slate-500">Frame rate</div>
+            <div className="text-xs font-mono text-slate-200 tabular-nums">{settings.fps} fps</div>
           </div>
-          <div className={caps?.nvencH264 ? "text-emerald-400/80" : "text-amber-400/80"}>
+          <div className="rounded-lg bg-panelAlt/70 border border-edge/80 px-2.5 py-1.5">
+            <div className="text-[9px] uppercase tracking-wider text-slate-500">Clips</div>
+            <div className="text-xs font-mono text-slate-200 tabular-nums">
+              {resolved.clips.length}
+            </div>
+          </div>
+          <div className="rounded-lg bg-panelAlt/70 border border-edge/80 px-2.5 py-1.5">
+            <div className="text-[9px] uppercase tracking-wider text-slate-500">Length</div>
+            <div className="text-xs font-mono text-cyan-300 tabular-nums">
+              {formatTime(resolved.totalDuration)}
+            </div>
+          </div>
+        </div>
+
+        <div
+          className={`rounded-xl border px-2.5 py-2 flex items-center gap-2 text-[11px] ${
+            caps
+              ? caps.nvencH264
+                ? "bg-emerald-500/10 border-emerald-400/30 text-emerald-300"
+                : "bg-amber-500/10 border-amber-400/30 text-amber-300"
+              : "bg-panelAlt/60 border-edge text-slate-400"
+          }`}
+        >
+          <span
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              caps
+                ? caps.nvencH264
+                  ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+                  : "bg-amber-400"
+                : "bg-slate-500 animate-pulse"
+            }`}
+          />
+          <span className="font-medium">
             {caps
               ? caps.nvencH264
-                ? "GPU encoding available (NVENC)"
-                : "CPU encoding (libx264) — exports will be slower"
+                ? "GPU encoding ready (NVENC)"
+                : "CPU encoding (libx264) — slower"
               : "Checking encoder…"}
-          </div>
-          {caps?.nvencError && (
-            <div className="text-[10px] text-neutral-600 leading-snug">{caps.nvencError}</div>
-          )}
+          </span>
         </div>
+
+        {caps?.nvencError && (
+          <div className="text-[10px] text-slate-500 leading-snug">{caps.nvencError}</div>
+        )}
       </Section>
     </div>
   );
