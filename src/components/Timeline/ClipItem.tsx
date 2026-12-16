@@ -70,9 +70,20 @@ export default function ClipItem({
       )}
 
       <div className="absolute inset-x-0 bottom-1 px-1.5 flex items-center justify-between gap-1">
-        <span className="px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-sm text-[10px] font-mono text-slate-200 tabular-nums">
-          {formatTime(layout.duration)}
-        </span>
+        <div className="flex items-center gap-1 min-w-0">
+          <span className="px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-sm text-[10px] font-mono text-slate-200 tabular-nums">
+            {formatTime(layout.duration)}
+          </span>
+          {(clip.speed ?? 1) !== 1 && (
+            <span
+              className="px-1.5 py-0.5 rounded bg-violet-500/75 border border-violet-300/40
+                         backdrop-blur-sm text-[10px] font-mono font-semibold text-white tabular-nums"
+              title={`Playback speed ${clip.speed}×`}
+            >
+              {clip.speed}×
+            </span>
+          )}
+        </div>
         {!narrow && (
           <button
             data-handle="mute"

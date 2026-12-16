@@ -5,7 +5,7 @@ use crate::ffmpeg::caps::Capabilities;
 use crate::ffmpeg::export::{
     run_segmented_export, ExportState, SegmentJob, GPU_CHUNK_CONCURRENCY,
 };
-use crate::ffmpeg::filtergraph::ExportSettings;
+use crate::ffmpeg::filtergraph::{capture_frame_args, ExportSettings};
 use crate::ffmpeg::probe::{probe_audio, probe_video, AudioInfo};
 use crate::ffmpeg::proxy::{
     cache_stats, clear_cache, ensure_proxy, CacheStats, ProxyQueue, ProxyResult,
@@ -254,4 +254,26 @@ pub fn missing_media(project: Project) -> Vec<String> {
 #[tauri::command]
 pub fn proxy_concurrency() -> usize {
     proxy::PROXY_CONCURRENCY
+}
+
+/// Extract a single crisp cover/thumbnail frame at timeline position `time`
+/// into `output_path` (PNG or JPEG) via the bundled ffmpeg sidecar.
+#[tauri::command]
+pub async fn capture_frame(
+    app: AppHandle,
+    project: Project,
+    time: f64,
+    output_path: String,
+) -> CmdResult<String> {
+    let args = capture_frame_args(&project, time, &output_path).map_err(err)?;
+    let out = crate::ffmpeg::capture(&app, crate::ffmpeg::FFMPEG, args)
+        .await
+        .map_err(err)?;
+    if !out.success {
+        return Err(format!(
+            "Could not save cover frame: {}",
+            crate::ffmpeg::tail(&out.stderr, 6)
+        ));
+    }
+    Ok(output_path)
 }

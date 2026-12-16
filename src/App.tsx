@@ -132,6 +132,7 @@ export default function App() {
                 fadeOut: 3,
                 startOffset: 0,
                 loopToFit: false,
+                duckMusic: false,
               })
             )
             .catch((e) => store.getState().showToast("error", String(e)));

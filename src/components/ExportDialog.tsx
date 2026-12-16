@@ -39,6 +39,7 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   const resolved = useEditor((s) => s.resolved);
   const caps = useEditor((s) => s.caps);
   const showToast = useEditor((s) => s.showToast);
+  const setNormalizeAudio = useEditor((s) => s.setNormalizeAudio);
 
   const [settings, setSettings] = useState<ExportSettings>(() => ({
     outputPath: "",
@@ -338,7 +339,13 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
-          <div className="rounded-xl bg-panelAlt/50 border border-edge/80 px-3 py-2.5">
+          <div className="rounded-xl bg-panelAlt/50 border border-edge/80 px-3 py-2.5 space-y-2.5">
+            <Toggle
+              checked={project.settings.normalizeAudio}
+              disabled={busy}
+              onChange={setNormalizeAudio}
+              label="Even out audio — balance quiet speech and loud wind/waterfalls"
+            />
             <Toggle
               checked={settings.useNvdec}
               disabled={busy}

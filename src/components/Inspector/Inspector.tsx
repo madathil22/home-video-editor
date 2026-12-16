@@ -4,12 +4,13 @@ import { CpuChipIcon, InfoIcon, SlidersIcon } from "../Icons";
 import ClipInspector from "./ClipInspector";
 import TransitionInspector from "./TransitionInspector";
 import MusicInspector from "./MusicInspector";
-import { Section } from "./fields";
+import { Section, Toggle } from "./fields";
 
 export default function Inspector() {
   const caps = useEditor((s) => s.caps);
   const settings = useEditor((s) => s.project.settings);
   const resolved = useEditor((s) => s.resolved);
+  const setNormalizeAudio = useEditor((s) => s.setNormalizeAudio);
   const hasSelection = useEditor(
     (s) => s.selectedClipIds.length > 0 || s.selectedBoundary !== null
   );
@@ -63,6 +64,17 @@ export default function Inspector() {
               {formatTime(resolved.totalDuration)}
             </div>
           </div>
+        </div>
+
+        <div className="rounded-lg bg-panelAlt/50 border border-edge/80 px-2.5 py-2">
+          <Toggle
+            checked={settings.normalizeAudio}
+            onChange={setNormalizeAudio}
+            label="Even out audio"
+          />
+          <p className="text-[10px] text-slate-500 mt-1 leading-snug">
+            Auto-level quiet voices and loud wind or waterfalls on export.
+          </p>
         </div>
 
         <div

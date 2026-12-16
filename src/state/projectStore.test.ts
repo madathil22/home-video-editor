@@ -90,3 +90,68 @@ describe("media selection", () => {
     expect(useEditor.getState().selectedMediaIds).toEqual(["b"]);
   });
 });
+
+describe("clip volume, rotation, speed, normalization & ducking", () => {
+  it("initializes new clips with default volume=1, rotation=0, speed=1", () => {
+    useEditor.getState().addToTimeline(["a"]);
+    const clip = useEditor.getState().project.timeline[0];
+    expect(clip.volume).toBe(1);
+    expect(clip.rotation).toBe(0);
+    expect(clip.speed).toBe(1);
+  });
+
+  it("clamps per-clip volume to 0..2 and supports undo", () => {
+    useEditor.getState().addToTimeline(["a"]);
+    const id = useEditor.getState().project.timeline[0].id;
+    useEditor.getState().setClipVolume(id, 1.75);
+    expect(useEditor.getState().project.timeline[0].volume).toBe(1.75);
+    useEditor.getState().setClipVolume(id, 5);
+    expect(useEditor.getState().project.timeline[0].volume).toBe(2);
+    useEditor.getState().setClipVolume(id, -0.5);
+    expect(useEditor.getState().project.timeline[0].volume).toBe(0);
+    useEditor.getState().undo();
+    expect(useEditor.getState().project.timeline[0].volume).toBe(2);
+  });
+
+  it("cycles clip rotation by 90 degrees clockwise mod 360", () => {
+    useEditor.getState().addToTimeline(["a"]);
+    const id = useEditor.getState().project.timeline[0].id;
+    useEditor.getState().rotateClip(id);
+    expect(useEditor.getState().project.timeline[0].rotation).toBe(90);
+    useEditor.getState().rotateClip(id);
+    expect(useEditor.getState().project.timeline[0].rotation).toBe(180);
+    useEditor.getState().rotateClip(id);
+    expect(useEditor.getState().project.timeline[0].rotation).toBe(270);
+    useEditor.getState().rotateClip(id);
+    expect(useEditor.getState().project.timeline[0].rotation).toBe(0);
+  });
+
+  it("updates clip speed to supported presets", () => {
+    useEditor.getState().addToTimeline(["a"]);
+    const id = useEditor.getState().project.timeline[0].id;
+    for (const speed of [0.5, 2, 4, 1] as const) {
+      useEditor.getState().setClipSpeed(id, speed);
+      expect(useEditor.getState().project.timeline[0].speed).toBe(speed);
+    }
+  });
+
+  it("toggles project audio normalization and music ducking", () => {
+    expect(useEditor.getState().project.settings.normalizeAudio).toBe(false);
+    useEditor.getState().setNormalizeAudio(true);
+    expect(useEditor.getState().project.settings.normalizeAudio).toBe(true);
+
+    useEditor.getState().setMusic({
+      path: "/music.mp3",
+      fileName: "music.mp3",
+      volume: 0.2,
+      fadeIn: 1,
+      fadeOut: 1,
+      startOffset: 0,
+      duration: 60,
+      loopToFit: false,
+      duckMusic: false,
+    });
+    useEditor.getState().updateMusic({ duckMusic: true });
+    expect(useEditor.getState().project.music?.duckMusic).toBe(true);
+  });
+});

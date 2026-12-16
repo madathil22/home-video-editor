@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEditor } from "@/state/projectStore";
+import type { ClipRotation } from "@/types/project";
 import { FilmIcon } from "../Icons";
 import TransportControls from "./TransportControls";
 
@@ -16,6 +17,36 @@ interface Slot {
   mediaTime: number;
   src: string;
   muted: boolean;
+  hasAudio: boolean;
+  volume: number;
+  rotation: ClipRotation;
+  speed: number;
+}
+
+/**
+ * Rotate a video element and, for 90°/270° turns, scale it so the rotated frame
+ * still fits inside the stage instead of clipping at the top and bottom.
+ */
+function applyVideoRotation(el: HTMLVideoElement, rotation: ClipRotation) {
+  if (rotation === 0) {
+    el.style.transform = "";
+    return;
+  }
+  if (rotation === 90 || rotation === 270) {
+    const cw = el.clientWidth;
+    const ch = el.clientHeight;
+    const vw = el.videoWidth;
+    const vh = el.videoHeight;
+    if (cw > 0 && ch > 0 && vw > 0 && vh > 0) {
+      const contain = Math.min(cw / vw, ch / vh);
+      const dw = vw * contain;
+      const dh = vh * contain;
+      const fit = Math.min(cw / dh, ch / dw);
+      el.style.transform = `rotate(${rotation}deg) scale(${fit.toFixed(4)})`;
+      return;
+    }
+  }
+  el.style.transform = `rotate(${rotation}deg)`;
 }
 
 export default function PreviewPlayer() {
@@ -70,17 +101,60 @@ export default function PreviewPlayer() {
           if (p < 1) opacity = Math.max(0, Math.min(1, p));
         }
 
+        const speed = clip.speed || 1;
+        const media = mediaById[clip.mediaId];
         slots.push({
           clipIndex: i,
           opacity,
-          mediaTime: clip.inPoint + (t - layout.start),
+          mediaTime: clip.inPoint + (t - layout.start) * speed,
           src,
           muted: clip.muted,
+          hasAudio: Boolean(media?.hasAudio),
+          volume: clip.volume ?? 1,
+          rotation: clip.rotation ?? 0,
+          speed,
         });
       });
       return slots;
     },
-    [resolved, project.timeline, sourceFor]
+    [resolved, project.timeline, sourceFor, mediaById]
+  );
+
+  const syncMusic = useCallback(
+    (t: number, playing: boolean, slots: Slot[]) => {
+      const el = musicRef.current;
+      const music = project.music;
+      if (!el) return;
+      if (!music) {
+        if (!el.paused) el.pause();
+        return;
+      }
+
+      const total = resolved.totalDuration;
+      const fadeIn = music.fadeIn > 0 ? Math.min(1, t / music.fadeIn) : 1;
+      const remaining = total - t;
+      const fadeOut = music.fadeOut > 0 ? Math.min(1, Math.max(0, remaining / music.fadeOut)) : 1;
+      const hasActiveClipAudio = slots.some((s) => !s.muted && s.hasAudio && s.volume > 0);
+      const duckGain = music.duckMusic && hasActiveClipAudio ? 0.35 : 1;
+      el.volume = Math.max(0, Math.min(1, music.volume * fadeIn * fadeOut * duckGain));
+
+      const want = music.startOffset + t;
+      const source = music.loopToFit ? want % Math.max(0.1, music.duration) : want;
+
+      if (source >= music.duration) {
+        if (!el.paused) el.pause();
+        return;
+      }
+
+      if (playing) {
+        if (Math.abs(el.currentTime - source) > DRIFT_TOLERANCE) el.currentTime = source;
+        if (el.paused) void el.play().catch(() => {});
+      } else {
+        if (!el.paused) el.pause();
+        if (Math.abs(el.currentTime - source) > 0.05) el.currentTime = source;
+      }
+    },
+    [project.music, resolved.totalDuration]
   );
 
   const sync = useCallback(
@@ -101,17 +175,22 @@ export default function PreviewPlayer() {
         }
 
         el.style.opacity = String(slot.opacity);
-        el.muted = slot.muted;
-        el.volume = slot.opacity;
+        applyVideoRotation(el, slot.rotation);
+        el.muted = slot.muted || slot.volume <= 0;
+        el.volume = Math.max(0, Math.min(1, slot.opacity * slot.volume));
+        if (el.playbackRate !== slot.speed) {
+          el.playbackRate = slot.speed;
+        }
 
+        const driftTol = DRIFT_TOLERANCE * Math.max(1, slot.speed);
         if (playing) {
-          if (Math.abs(el.currentTime - slot.mediaTime) > DRIFT_TOLERANCE) {
+          if (Math.abs(el.currentTime - slot.mediaTime) > driftTol) {
             el.currentTime = slot.mediaTime;
           }
           if (el.paused) void el.play().catch(() => {});
         } else {
           if (!el.paused) el.pause();
-          if (Math.abs(el.currentTime - slot.mediaTime) > 0.02) {
+          if (Math.abs(el.currentTime - slot.mediaTime) > 0.02 * Math.max(1, slot.speed)) {
             el.currentTime = slot.mediaTime;
           }
         }
@@ -133,6 +212,7 @@ export default function PreviewPlayer() {
               el.currentTime = clip.inPoint;
             }
             el.style.opacity = "0";
+            applyVideoRotation(el, clip.rotation ?? 0);
             if (!el.paused) el.pause();
           }
         }
@@ -142,47 +222,13 @@ export default function PreviewPlayer() {
         const el = els[i];
         if (!el || used.has(i)) continue;
         el.style.opacity = "0";
+        el.style.transform = "";
         if (!el.paused) el.pause();
       }
 
-      syncMusic(t, playing);
+      syncMusic(t, playing, slots);
     },
-    [planSlots, resolved.clips, project.timeline, sourceFor]
-  );
-
-  const syncMusic = useCallback(
-    (t: number, playing: boolean) => {
-      const el = musicRef.current;
-      const music = project.music;
-      if (!el) return;
-      if (!music) {
-        if (!el.paused) el.pause();
-        return;
-      }
-
-      const total = resolved.totalDuration;
-      const fadeIn = music.fadeIn > 0 ? Math.min(1, t / music.fadeIn) : 1;
-      const remaining = total - t;
-      const fadeOut = music.fadeOut > 0 ? Math.min(1, Math.max(0, remaining / music.fadeOut)) : 1;
-      el.volume = Math.max(0, Math.min(1, music.volume * fadeIn * fadeOut));
-
-      const want = music.startOffset + t;
-      const source = music.loopToFit ? want % Math.max(0.1, music.duration) : want;
-
-      if (source >= music.duration) {
-        if (!el.paused) el.pause();
-        return;
-      }
-
-      if (playing) {
-        if (Math.abs(el.currentTime - source) > DRIFT_TOLERANCE) el.currentTime = source;
-        if (el.paused) void el.play().catch(() => {});
-      } else {
-        if (!el.paused) el.pause();
-        if (Math.abs(el.currentTime - source) > 0.05) el.currentTime = source;
-      }
-    },
-    [project.music, resolved.totalDuration]
+    [planSlots, resolved.clips, project.timeline, sourceFor, syncMusic]
   );
 
   // Playback clock. Driving the timeline from our own clock rather than from a
@@ -234,6 +280,9 @@ export default function PreviewPlayer() {
             style={{ opacity: 0 }}
             preload="auto"
             playsInline
+            onLoadedMetadata={() =>
+              sync(useEditor.getState().playhead, useEditor.getState().isPlaying)
+            }
           />
           <video
             ref={videoB}
@@ -241,6 +290,9 @@ export default function PreviewPlayer() {
             style={{ opacity: 0 }}
             preload="auto"
             playsInline
+            onLoadedMetadata={() =>
+              sync(useEditor.getState().playhead, useEditor.getState().isPlaying)
+            }
           />
 
           {resolved.clips.length > 0 && (

@@ -13,6 +13,8 @@ pub struct ProjectSettings {
     pub width: u32,
     pub height: u32,
     pub fps: f64,
+    #[serde(default)]
+    pub normalize_audio: bool,
 }
 
 impl Default for ProjectSettings {
@@ -21,6 +23,7 @@ impl Default for ProjectSettings {
             width: 3840,
             height: 2160,
             fps: 30.0,
+            normalize_audio: false,
         }
     }
 }
@@ -51,6 +54,16 @@ pub struct MediaItem {
     pub creation_time: Option<String>,
 }
 
+pub const SUPPORTED_SPEEDS: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
+
+fn default_volume() -> f64 {
+    1.0
+}
+
+fn default_speed() -> f64 {
+    1.0
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Clip {
@@ -60,11 +73,61 @@ pub struct Clip {
     pub out_point: f64,
     #[serde(default)]
     pub muted: bool,
+    #[serde(default = "default_volume")]
+    pub volume: f64,
+    /// Manual clockwise rotation override in degrees: `0`, `90`, `180`, or `270`.
+    #[serde(default)]
+    pub rotation: u16,
+    /// Playback speed preset: `0.5`, `1.0`, `2.0`, or `4.0`.
+    #[serde(default = "default_speed")]
+    pub speed: f64,
 }
 
 impl Clip {
-    pub fn duration(&self) -> f64 {
+    /// Trimmed length in the source media's own timebase (`out_point - in_point`).
+    pub fn source_duration(&self) -> f64 {
         (self.out_point - self.in_point).max(0.0)
+    }
+
+    /// Playback speed clamped/snapped to the supported presets (`0.5`, `1.0`, `2.0`, `4.0`).
+    pub fn effective_speed(&self) -> f64 {
+        if !self.speed.is_finite() || self.speed <= 0.0 {
+            return 1.0;
+        }
+        let clamped = self.speed.clamp(0.5, 4.0);
+        SUPPORTED_SPEEDS
+            .iter()
+            .copied()
+            .min_by(|a, b| {
+                (a - clamped)
+                    .abs()
+                    .partial_cmp(&(b - clamped).abs())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .unwrap_or(1.0)
+    }
+
+    /// Per-clip volume gain clamped to `0.0..=2.0` (0%–200%).
+    pub fn effective_volume(&self) -> f64 {
+        if !self.volume.is_finite() {
+            return 1.0;
+        }
+        self.volume.clamp(0.0, 2.0)
+    }
+
+    /// Manual rotation normalized to `0`, `90`, `180`, or `270`.
+    pub fn effective_rotation(&self) -> u16 {
+        match self.rotation % 360 {
+            90 => 90,
+            180 => 180,
+            270 => 270,
+            _ => 0,
+        }
+    }
+
+    /// Effective duration on the output timeline: `(out_point - in_point) / speed`.
+    pub fn duration(&self) -> f64 {
+        self.source_duration() / self.effective_speed()
     }
 }
 
@@ -116,6 +179,8 @@ pub struct MusicTrack {
     pub duration: f64,
     #[serde(default)]
     pub loop_to_fit: bool,
+    #[serde(default)]
+    pub duck_music: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -193,7 +258,7 @@ pub struct ResolvedClip {
     /// Position on the output timeline, accounting for transition overlaps.
     pub start: f64,
     pub end: f64,
-    /// Trimmed source duration (out - in), before overlap is subtracted.
+    /// Effective timeline duration `(out - in) / speed`, before overlap is subtracted.
     pub duration: f64,
 }
 
@@ -318,6 +383,9 @@ mod tests {
             in_point: 0.0,
             out_point: dur,
             muted: false,
+            volume: 1.0,
+            rotation: 0,
+            speed: 1.0,
         }
     }
 
@@ -433,5 +501,96 @@ mod tests {
         let r = resolve_timeline(&p);
         assert_eq!(r.clips.len(), 0);
         assert!((r.total_duration - 0.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn backward_compatible_serde_defaults_fill_new_fields() {
+        let legacy_json = r#"{
+            "version": 1,
+            "settings": { "width": 1920, "height": 1080, "fps": 30 },
+            "media": [],
+            "timeline": [
+                { "id": "c1", "mediaId": "m1", "inPoint": 1.0, "outPoint": 6.0, "muted": false }
+            ],
+            "defaultTransition": { "kind": "fade", "duration": 1.0, "enabled": true },
+            "transitionOverrides": [],
+            "music": {
+                "path": "C:\\music\\song.mp3",
+                "fileName": "song.mp3",
+                "volume": 0.2,
+                "fadeIn": 1.0,
+                "fadeOut": 2.0,
+                "startOffset": 0.0,
+                "duration": 120.0
+            }
+        }"#;
+        let parsed: Project = serde_json::from_str(legacy_json).unwrap();
+        assert!(!parsed.settings.normalize_audio);
+        let c = &parsed.timeline[0];
+        assert!((c.volume - 1.0).abs() < 1e-9);
+        assert_eq!(c.rotation, 0);
+        assert!((c.speed - 1.0).abs() < 1e-9);
+        let m = parsed.music.as_ref().unwrap();
+        assert!(!m.loop_to_fit);
+        assert!(!m.duck_music);
+    }
+
+    #[test]
+    fn clip_speed_scales_effective_duration_and_clamping() {
+        let mut slow = clip("slow", 4.0);
+        slow.speed = 0.5; // 8.0s timeline
+        let mut fast = clip("fast", 8.0);
+        fast.speed = 2.0; // 4.0s timeline
+        let mut timelapse = clip("tl", 6.0);
+        timelapse.speed = 4.0; // 1.5s timeline -> ceiling 0.75s
+
+        assert!((slow.duration() - 8.0).abs() < 1e-9);
+        assert!((fast.duration() - 4.0).abs() < 1e-9);
+        assert!((timelapse.duration() - 1.5).abs() < 1e-9);
+
+        let p = project_with(
+            vec![slow, fast, timelapse],
+            TransitionSpec {
+                kind: "fade".into(),
+                duration: 1.0,
+                enabled: true,
+            },
+        );
+        let r = resolve_timeline(&p);
+        // Boundary 0 (8s vs 4s): full 1.0s; Boundary 1 (4s vs 1.5s): clamped to 0.75s.
+        assert!(!r.boundaries[0].clamped);
+        assert!(r.boundaries[1].clamped);
+        assert!((r.boundaries[1].transition.as_ref().unwrap().duration - 0.75).abs() < 1e-9);
+        // Total = 8 + 4 + 1.5 - 1.0 - 0.75 = 11.75
+        assert!((r.total_duration - 11.75).abs() < 1e-9);
+    }
+
+    #[test]
+    fn clip_helpers_clamp_volume_rotation_and_speed() {
+        let mut c = clip("a", 10.0);
+        c.volume = 3.5;
+        assert!((c.effective_volume() - 2.0).abs() < 1e-9);
+        c.volume = -1.0;
+        assert!((c.effective_volume() - 0.0).abs() < 1e-9);
+        c.volume = f64::NAN;
+        assert!((c.effective_volume() - 1.0).abs() < 1e-9);
+
+        c.rotation = 90;
+        assert_eq!(c.effective_rotation(), 90);
+        c.rotation = 180;
+        assert_eq!(c.effective_rotation(), 180);
+        c.rotation = 270;
+        assert_eq!(c.effective_rotation(), 270);
+        c.rotation = 360;
+        assert_eq!(c.effective_rotation(), 0);
+        c.rotation = 45;
+        assert_eq!(c.effective_rotation(), 0);
+
+        c.speed = 0.1;
+        assert!((c.effective_speed() - 0.5).abs() < 1e-9);
+        c.speed = 9.0;
+        assert!((c.effective_speed() - 4.0).abs() < 1e-9);
+        c.speed = 0.0;
+        assert!((c.effective_speed() - 1.0).abs() < 1e-9);
     }
 }
