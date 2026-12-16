@@ -3,11 +3,12 @@ import { useEditor } from "@/state/projectStore";
 import { formatTime } from "@/lib/format";
 import { edgeAutoScrollDelta, timeFromScrubPosition } from "@/lib/timelineScrub";
 import { slotIndexAtTime } from "@/lib/timelineSlots";
+import { findSplitTarget } from "@/lib/timelineEditing";
 import ClipItem from "./ClipItem";
 import Ruler from "./Ruler";
 import TransitionMarker from "./TransitionMarker";
 import MusicStrip from "./MusicStrip";
-import { SlidersIcon, ZoomInIcon, ZoomOutIcon } from "../Icons";
+import { ScissorsIcon, SlidersIcon, ZoomInIcon, ZoomOutIcon } from "../Icons";
 
 const TRACK_HEIGHT = 84;
 
@@ -27,6 +28,8 @@ export default function Timeline() {
   const trimClip = useEditor((s) => s.trimClip);
   const moveClip = useEditor((s) => s.moveClip);
   const toggleClipMute = useEditor((s) => s.toggleClipMute);
+  const splitClipAtPlayhead = useEditor((s) => s.splitClipAtPlayhead);
+  const showToast = useEditor((s) => s.showToast);
   const pushHistory = useEditor((s) => s.pushHistory);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -112,7 +115,7 @@ export default function Timeline() {
       const clip = project.timeline.find((c) => c.id === clipId);
       if (!clip) return;
       // One history entry for the whole gesture, not one per mouse move.
-      pushHistory();
+      pushHistory("Trim clip");
       trimRef.current = {
         clipId,
         edge,
@@ -234,6 +237,17 @@ export default function Timeline() {
     setZoom(zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
   };
 
+  const canSplit = useMemo(
+    () => findSplitTarget(project, resolved, selectedClipIds, playhead) !== null,
+    [project, resolved, selectedClipIds, playhead]
+  );
+
+  const handleSplit = () => {
+    if (splitClipAtPlayhead()) {
+      showToast("info", `Split clip at ${formatTime(playhead)}.`);
+    }
+  };
+
   return (
     <div className="flex flex-col h-full min-h-0 bg-[#080a10]">
       <div className="flex items-center gap-3 px-3.5 py-1.5 border-b border-edge bg-panel/90 shrink-0">
@@ -247,6 +261,23 @@ export default function Timeline() {
           {project.timeline.length} clip{project.timeline.length === 1 ? "" : "s"} ·{" "}
           <span className="text-cyan-300">{formatTime(resolved.totalDuration)}</span>
         </span>
+        <button
+          type="button"
+          className="btn text-xs py-1 px-2.5 shrink-0"
+          disabled={!canSplit}
+          onClick={handleSplit}
+          title={
+            canSplit
+              ? "Split clip at playhead (S)"
+              : "Move the playhead at least 0.1s inside a clip to split (S)"
+          }
+        >
+          <ScissorsIcon className="w-3.5 h-3.5 text-cyan-400" />
+          <span>Split</span>
+          <kbd className="hidden sm:inline-block ml-0.5 px-1 py-0 rounded bg-[#090c13] border border-edge text-[10px] font-mono text-slate-400">
+            S
+          </kbd>
+        </button>
         <div className="flex-1" />
         <div className="hidden sm:flex items-center gap-1 text-[10px] text-slate-500">
           <kbd className="px-1.5 py-0.5 rounded bg-panelAlt border border-edge font-mono text-slate-400">

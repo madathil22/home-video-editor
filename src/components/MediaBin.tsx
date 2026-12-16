@@ -4,6 +4,7 @@ import { useEditor } from "@/state/projectStore";
 import { formatTime } from "@/lib/format";
 import { importPaths, pickVideoFiles, pickVideoFolder } from "@/lib/import";
 import {
+  CalendarSortIcon,
   FilePlusIcon,
   FilmIcon,
   FolderPlusIcon,
@@ -18,6 +19,8 @@ export default function MediaBin() {
   const proxyStatus = useEditor((s) => s.proxyStatus);
   const addToTimeline = useEditor((s) => s.addToTimeline);
   const removeMedia = useEditor((s) => s.removeMedia);
+  const sortMediaByDate = useEditor((s) => s.sortMediaByDate);
+  const showToast = useEditor((s) => s.showToast);
   const timeline = useEditor((s) => s.project.timeline);
   const selectedMediaIds = useEditor((s) => s.selectedMediaIds);
   const selectMedia = useEditor((s) => s.selectMedia);
@@ -90,10 +93,33 @@ export default function MediaBin() {
           </span>
         </div>
         {media.length > 0 && (
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold
-                           bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
-            {media.length}
-          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium
+                         bg-panelAlt/80 border border-edge text-slate-300 hover:text-white
+                         hover:border-cyan-400/50 hover:bg-slate-800/80
+                         disabled:opacity-35 disabled:pointer-events-none transition-colors"
+              disabled={media.length < 2}
+              onClick={() => {
+                const changed = sortMediaByDate();
+                showToast(
+                  "info",
+                  changed
+                    ? `Sorted ${media.length} clips by date recorded.`
+                    : "Clips are already sorted by date recorded."
+                );
+              }}
+              title="Sort clips chronologically by date recorded"
+            >
+              <CalendarSortIcon className="w-3 h-3 text-cyan-400" />
+              <span>Date</span>
+            </button>
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold
+                             bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
+              {media.length}
+            </span>
+          </div>
         )}
       </div>
 

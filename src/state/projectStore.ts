@@ -1,6 +1,13 @@
 import { create } from "zustand";
 import * as ipc from "@/lib/ipc";
 import {
+  buildRandomizedOverrides,
+  compareMediaByDate,
+  computeSplitProject,
+  findSplitTarget,
+  sortMediaItemsByDate,
+} from "@/lib/timelineEditing";
+import {
   emptyProject,
   type Capabilities,
   type Clip,
@@ -11,6 +18,14 @@ import {
 } from "@/types/project";
 
 export type ProxyStatus = "pending" | "working" | "done" | "error";
+
+export interface HistoryEntry {
+  project: Project;
+  label: string;
+  timestamp: number;
+}
+
+const MAX_HISTORY = 50;
 
 const EMPTY_RESOLVED: ResolvedTimeline = {
   clips: [],
@@ -42,22 +57,28 @@ interface EditorState {
   busy: string | null;
   toast: { kind: "info" | "error"; message: string } | null;
 
-  past: Project[];
-  future: Project[];
+  past: HistoryEntry[];
+  future: HistoryEntry[];
+  /** Human-readable label of the edit that produced the current `project` state. */
+  historyLabel: string;
+  historyTimestamp: number;
 
   setCaps: (caps: Capabilities) => void;
   setBusy: (busy: string | null) => void;
   showToast: (kind: "info" | "error", message: string) => void;
   dismissToast: () => void;
 
-  commit: (next: Project, options?: { silent?: boolean }) => void;
+  commit: (next: Project, options?: { silent?: boolean; label?: string }) => void;
   /** Snapshot the current project so a drag gesture becomes one undo step. */
-  pushHistory: () => void;
+  pushHistory: (label?: string) => void;
   refreshResolved: () => Promise<void>;
   undo: () => void;
   redo: () => void;
+  /** Jump directly to an index in `[...past, current, ...future]`. */
+  jumpToHistory: (index: number) => void;
 
   addMedia: (items: MediaItem[]) => void;
+  sortMediaByDate: () => boolean;
   setProxy: (mediaId: string, proxyPath: string, thumbnailPath: string) => void;
   setProxyStatus: (mediaId: string, status: ProxyStatus) => void;
   removeMedia: (mediaId: string) => void;
@@ -67,6 +88,8 @@ interface EditorState {
   moveClip: (clipId: string, toIndex: number) => void;
   trimClip: (clipId: string, inPoint: number, outPoint: number, silent?: boolean) => void;
   toggleClipMute: (clipId: string) => void;
+  splitClip: (clipId: string, timelineTime: number) => boolean;
+  splitClipAtPlayhead: () => boolean;
 
   selectClip: (clipId: string, additive: boolean) => void;
   selectAllClips: () => void;
@@ -79,6 +102,7 @@ interface EditorState {
   updateMediaDrag: (x: number, y: number) => void;
   endMediaDrag: () => void;
   applyTransitionToAll: (kind: string, duration: number) => void;
+  randomizeTransitions: (pool: string[], duration: number) => number;
   setTransitionsEnabled: (enabled: boolean) => void;
   setBoundaryOverride: (
     afterClipId: string,
@@ -126,6 +150,8 @@ export const useEditor = create<EditorState>((set, get) => ({
 
   past: [],
   future: [],
+  historyLabel: "Initial state",
+  historyTimestamp: Date.now(),
 
   setCaps: (caps) => set({ caps }),
   setBusy: (busy) => set({ busy }),
@@ -133,19 +159,43 @@ export const useEditor = create<EditorState>((set, get) => ({
   dismissToast: () => set({ toast: null }),
 
   commit: (next, options) => {
-    const { project, past } = get();
-    set({
-      project: next,
-      past: options?.silent ? past : [...past.slice(-49), project],
-      future: options?.silent ? get().future : [],
-      dirty: true,
-    });
+    const { project, past, historyLabel, historyTimestamp } = get();
+    if (options?.silent) {
+      set({
+        project: next,
+        dirty: true,
+      });
+    } else {
+      const snapshot: HistoryEntry = {
+        project,
+        label: historyLabel,
+        timestamp: historyTimestamp,
+      };
+      set({
+        project: next,
+        past: [...past.slice(-(MAX_HISTORY - 1)), snapshot],
+        future: [],
+        historyLabel: options?.label ?? "Edit",
+        historyTimestamp: Date.now(),
+        dirty: true,
+      });
+    }
     void get().refreshResolved();
   },
 
-  pushHistory: () => {
-    const { project, past } = get();
-    set({ past: [...past.slice(-49), project], future: [] });
+  pushHistory: (label) => {
+    const { project, past, historyLabel, historyTimestamp } = get();
+    const snapshot: HistoryEntry = {
+      project,
+      label: historyLabel,
+      timestamp: historyTimestamp,
+    };
+    set({
+      past: [...past.slice(-(MAX_HISTORY - 1)), snapshot],
+      future: [],
+      historyLabel: label ?? "Edit",
+      historyTimestamp: Date.now(),
+    });
   },
 
   refreshResolved: async () => {
@@ -162,26 +212,69 @@ export const useEditor = create<EditorState>((set, get) => ({
   },
 
   undo: () => {
-    const { past, project, future } = get();
+    const { past, project, future, historyLabel, historyTimestamp, selectedClipIds } = get();
     if (past.length === 0) return;
     const previous = past[past.length - 1];
+    const currentSnapshot: HistoryEntry = {
+      project,
+      label: historyLabel,
+      timestamp: historyTimestamp,
+    };
     set({
-      project: previous,
+      project: previous.project,
+      historyLabel: previous.label,
+      historyTimestamp: previous.timestamp,
       past: past.slice(0, -1),
-      future: [project, ...future].slice(0, 50),
+      future: [currentSnapshot, ...future].slice(0, MAX_HISTORY),
+      selectedClipIds: pruneSelectedClips(selectedClipIds, previous.project.timeline),
+      selectedBoundary: null,
       dirty: true,
     });
     void get().refreshResolved();
   },
 
   redo: () => {
-    const { future, project, past } = get();
+    const { future, project, past, historyLabel, historyTimestamp, selectedClipIds } = get();
     if (future.length === 0) return;
     const next = future[0];
+    const currentSnapshot: HistoryEntry = {
+      project,
+      label: historyLabel,
+      timestamp: historyTimestamp,
+    };
     set({
-      project: next,
+      project: next.project,
+      historyLabel: next.label,
+      historyTimestamp: next.timestamp,
       future: future.slice(1),
-      past: [...past, project],
+      past: [...past.slice(-(MAX_HISTORY - 1)), currentSnapshot],
+      selectedClipIds: pruneSelectedClips(selectedClipIds, next.project.timeline),
+      selectedBoundary: null,
+      dirty: true,
+    });
+    void get().refreshResolved();
+  },
+
+  jumpToHistory: (index) => {
+    const { past, project, future, historyLabel, historyTimestamp, selectedClipIds } = get();
+    const currentIndex = past.length;
+    const all: HistoryEntry[] = [
+      ...past,
+      { project, label: historyLabel, timestamp: historyTimestamp },
+      ...future,
+    ];
+    if (!Number.isInteger(index) || index < 0 || index >= all.length || index === currentIndex) {
+      return;
+    }
+    const target = all[index];
+    set({
+      project: target.project,
+      historyLabel: target.label,
+      historyTimestamp: target.timestamp,
+      past: all.slice(0, index).slice(-MAX_HISTORY),
+      future: all.slice(index + 1, index + 1 + MAX_HISTORY),
+      selectedClipIds: pruneSelectedClips(selectedClipIds, target.project.timeline),
+      selectedBoundary: null,
       dirty: true,
     });
     void get().refreshResolved();
@@ -194,7 +287,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     const fresh = items.filter((m) => !existing.has(m.path.toLowerCase()));
     if (fresh.length === 0) return;
 
-    const media = [...project.media, ...fresh].sort(sortByShootingOrder);
+    const media = [...project.media, ...fresh].sort(compareMediaByDate);
 
     // The first import defines the project format, the way an NLE adopts the
     // settings of the first clip you drop in.
@@ -207,7 +300,10 @@ export const useEditor = create<EditorState>((set, get) => ({
           }
         : project.settings;
 
-    get().commit({ ...project, media, settings });
+    get().commit(
+      { ...project, media, settings },
+      { label: fresh.length === 1 ? "Import clip" : `Import ${fresh.length} clips` }
+    );
 
     set((s) => ({
       proxyStatus: {
@@ -215,6 +311,16 @@ export const useEditor = create<EditorState>((set, get) => ({
         ...Object.fromEntries(fresh.map((m) => [m.id, "pending" as ProxyStatus])),
       },
     }));
+  },
+
+  sortMediaByDate: () => {
+    const { project } = get();
+    if (project.media.length < 2) return false;
+    const sorted = sortMediaItemsByDate(project.media);
+    const changed = sorted.some((m, i) => m.id !== project.media[i].id);
+    if (!changed) return false;
+    get().commit({ ...project, media: sorted }, { label: "Sort media by date" });
+    return true;
   },
 
   setProxy: (mediaId, proxyPath, thumbnailPath) => {
@@ -233,13 +339,19 @@ export const useEditor = create<EditorState>((set, get) => ({
   removeMedia: (mediaId) => {
     const { project } = get();
     const timeline = project.timeline.filter((c) => c.mediaId !== mediaId);
-    get().commit({
-      ...project,
-      media: project.media.filter((m) => m.id !== mediaId),
-      timeline,
-      transitionOverrides: pruneOverrides(project.transitionOverrides, timeline),
-    });
-    set((s) => ({ selectedMediaIds: s.selectedMediaIds.filter((id) => id !== mediaId) }));
+    get().commit(
+      {
+        ...project,
+        media: project.media.filter((m) => m.id !== mediaId),
+        timeline,
+        transitionOverrides: pruneOverrides(project.transitionOverrides, timeline),
+      },
+      { label: "Remove media" }
+    );
+    set((s) => ({
+      selectedMediaIds: s.selectedMediaIds.filter((id) => id !== mediaId),
+      selectedClipIds: pruneSelectedClips(s.selectedClipIds, timeline),
+    }));
   },
 
   addToTimeline: (mediaIds, atIndex) => {
@@ -263,7 +375,7 @@ export const useEditor = create<EditorState>((set, get) => ({
         : Math.max(0, Math.min(project.timeline.length, atIndex));
     const timeline = [...project.timeline];
     timeline.splice(at, 0, ...additions);
-    get().commit({ ...project, timeline });
+    get().commit({ ...project, timeline }, { label: "Add to timeline" });
   },
 
   deleteSelectedClips: () => {
@@ -271,13 +383,16 @@ export const useEditor = create<EditorState>((set, get) => ({
     if (selectedClipIds.length === 0) return;
     const remove = new Set(selectedClipIds);
     const timeline = project.timeline.filter((c) => !remove.has(c.id));
-    get().commit({
-      ...project,
-      timeline,
-      // Overrides are keyed by the clip before the boundary, so deleting a clip
-      // must drop its override or it would silently apply to a new neighbour.
-      transitionOverrides: pruneOverrides(project.transitionOverrides, timeline),
-    });
+    get().commit(
+      {
+        ...project,
+        timeline,
+        // Overrides are keyed by the clip before the boundary, so deleting a clip
+        // must drop its override or it would silently apply to a new neighbour.
+        transitionOverrides: pruneOverrides(project.transitionOverrides, timeline),
+      },
+      { label: selectedClipIds.length === 1 ? "Delete clip" : "Delete clips" }
+    );
     set({ selectedClipIds: [], selectedBoundary: null });
   },
 
@@ -290,7 +405,7 @@ export const useEditor = create<EditorState>((set, get) => ({
     const timeline = [...project.timeline];
     const [moved] = timeline.splice(from, 1);
     timeline.splice(target, 0, moved);
-    get().commit({ ...project, timeline });
+    get().commit({ ...project, timeline }, { label: "Reorder clip" });
   },
 
   trimClip: (clipId, inPoint, outPoint, silent) => {
@@ -308,15 +423,41 @@ export const useEditor = create<EditorState>((set, get) => ({
     const timeline = project.timeline.map((c) =>
       c.id === clipId ? { ...c, inPoint: lo, outPoint: hi } : c
     );
-    get().commit({ ...project, timeline }, { silent });
+    get().commit({ ...project, timeline }, { silent, label: "Trim clip" });
   },
 
   toggleClipMute: (clipId) => {
     const { project } = get();
+    const target = project.timeline.find((c) => c.id === clipId);
     const timeline = project.timeline.map((c) =>
       c.id === clipId ? { ...c, muted: !c.muted } : c
     );
-    get().commit({ ...project, timeline });
+    get().commit(
+      { ...project, timeline },
+      { label: target?.muted ? "Unmute clip" : "Mute clip" }
+    );
+  },
+
+  splitClip: (clipId, timelineTime) => {
+    const { project, resolved } = get();
+    const result = computeSplitProject(
+      project,
+      resolved,
+      clipId,
+      timelineTime,
+      crypto.randomUUID()
+    );
+    if (!result) return false;
+    get().commit(result.project, { label: "Split clip" });
+    set({ selectedClipIds: [result.rightClipId], selectedBoundary: null });
+    return true;
+  },
+
+  splitClipAtPlayhead: () => {
+    const { project, resolved, selectedClipIds, playhead } = get();
+    const target = findSplitTarget(project, resolved, selectedClipIds, playhead);
+    if (!target) return false;
+    return get().splitClip(target.clip.id, playhead);
   },
 
   selectClip: (clipId, additive) =>
@@ -362,21 +503,42 @@ export const useEditor = create<EditorState>((set, get) => ({
   /** The headline action: one transition across every boundary at once. */
   applyTransitionToAll: (kind, duration) => {
     const { project } = get();
-    get().commit({
-      ...project,
-      defaultTransition: { kind, duration, enabled: true },
-      // Applying to all means all -- stale per-boundary overrides would make
-      // the result look like the button half-worked.
-      transitionOverrides: [],
-    });
+    get().commit(
+      {
+        ...project,
+        defaultTransition: { kind, duration, enabled: true },
+        // Applying to all means all -- stale per-boundary overrides would make
+        // the result look like the button half-worked.
+        transitionOverrides: [],
+      },
+      { label: `Apply ${kind} to all` }
+    );
+  },
+
+  randomizeTransitions: (pool, duration) => {
+    const { project } = get();
+    const overrides = buildRandomizedOverrides(project.timeline, pool, duration);
+    if (overrides.length === 0) return 0;
+    get().commit(
+      {
+        ...project,
+        defaultTransition: { ...project.defaultTransition, duration, enabled: true },
+        transitionOverrides: overrides,
+      },
+      { label: "Randomize transitions" }
+    );
+    return overrides.length;
   },
 
   setTransitionsEnabled: (enabled) => {
     const { project } = get();
-    get().commit({
-      ...project,
-      defaultTransition: { ...project.defaultTransition, enabled },
-    });
+    get().commit(
+      {
+        ...project,
+        defaultTransition: { ...project.defaultTransition, enabled },
+      },
+      { label: enabled ? "Enable transitions" : "Use hard cuts" }
+    );
   },
 
   setBoundaryOverride: (afterClipId, patch) => {
@@ -391,33 +553,39 @@ export const useEditor = create<EditorState>((set, get) => ({
     const transitionOverrides = existing
       ? project.transitionOverrides.map((o) => (o.afterClipId === afterClipId ? merged : o))
       : [...project.transitionOverrides, merged];
-    get().commit({ ...project, transitionOverrides });
+    get().commit({ ...project, transitionOverrides }, { label: "Edit transition" });
   },
 
   clearBoundaryOverride: (afterClipId) => {
     const { project } = get();
-    get().commit({
-      ...project,
-      transitionOverrides: project.transitionOverrides.filter(
-        (o) => o.afterClipId !== afterClipId
-      ),
-    });
+    get().commit(
+      {
+        ...project,
+        transitionOverrides: project.transitionOverrides.filter(
+          (o) => o.afterClipId !== afterClipId
+        ),
+      },
+      { label: "Reset transition" }
+    );
   },
 
   clearAllOverrides: () => {
     const { project } = get();
-    get().commit({ ...project, transitionOverrides: [] });
+    get().commit({ ...project, transitionOverrides: [] }, { label: "Reset all transitions" });
   },
 
   setMusic: (music) => {
     const { project } = get();
-    get().commit({ ...project, music });
+    get().commit(
+      { ...project, music },
+      { label: music ? "Add background music" : "Remove background music" }
+    );
   },
 
   updateMusic: (patch) => {
     const { project } = get();
     if (!project.music) return;
-    get().commit({ ...project, music: { ...project.music, ...patch } });
+    get().commit({ ...project, music: { ...project.music, ...patch } }, { label: "Update music" });
   },
 
   setPlayhead: (t) => set({ playhead: Math.max(0, t) }),
@@ -431,6 +599,8 @@ export const useEditor = create<EditorState>((set, get) => ({
       dirty: false,
       past: [],
       future: [],
+      historyLabel: path ? "Opened project" : "New project",
+      historyTimestamp: Date.now(),
       selectedClipIds: [],
       selectedBoundary: null,
       selectedMediaIds: [],
@@ -451,6 +621,8 @@ export const useEditor = create<EditorState>((set, get) => ({
       dirty: true,
       past: [],
       future: [],
+      historyLabel: "Recovered session",
+      historyTimestamp: Date.now(),
       selectedClipIds: [],
       selectedBoundary: null,
       selectedMediaIds: [],
@@ -467,26 +639,15 @@ export const useEditor = create<EditorState>((set, get) => ({
   markSaved: (path) => set({ projectPath: path, dirty: false }),
 }));
 
-/**
- * Action cams name files sequentially per session but reset across cards, so
- * recording time is the reliable ordering. Fall back to filename when a clip
- * carries no timestamp.
- */
-function sortByShootingOrder(a: MediaItem, b: MediaItem): number {
-  if (a.creationTime && b.creationTime) {
-    const cmp = a.creationTime.localeCompare(b.creationTime);
-    if (cmp !== 0) return cmp;
-  } else if (a.creationTime) {
-    return -1;
-  } else if (b.creationTime) {
-    return 1;
-  }
-  return a.fileName.localeCompare(b.fileName, undefined, { numeric: true });
-}
-
 function pruneOverrides<T extends { afterClipId: string }>(overrides: T[], timeline: Clip[]): T[] {
   const live = new Set(timeline.map((c) => c.id));
   return overrides.filter((o) => live.has(o.afterClipId));
+}
+
+function pruneSelectedClips(selectedIds: string[], timeline: Clip[]): string[] {
+  if (selectedIds.length === 0) return selectedIds;
+  const live = new Set(timeline.map((c) => c.id));
+  return selectedIds.filter((id) => live.has(id));
 }
 
 /** Snap a probed frame rate to the nearest sane delivery rate. */
