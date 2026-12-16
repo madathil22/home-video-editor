@@ -22,6 +22,7 @@ const makeMedia = (
   id,
   path: `/clips/${fileName}`,
   fileName,
+  kind: "video",
   proxyPath: null,
   thumbnailPath: null,
   duration: 10,

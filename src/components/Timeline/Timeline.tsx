@@ -8,7 +8,8 @@ import ClipItem from "./ClipItem";
 import Ruler from "./Ruler";
 import TransitionMarker from "./TransitionMarker";
 import MusicStrip from "./MusicStrip";
-import { ScissorsIcon, SlidersIcon, ZoomInIcon, ZoomOutIcon } from "../Icons";
+import SlideModal from "../SlideModal";
+import { ScissorsIcon, SlideIcon, SlidersIcon, ZoomInIcon, ZoomOutIcon } from "../Icons";
 
 const TRACK_HEIGHT = 84;
 
@@ -31,6 +32,7 @@ export default function Timeline() {
   const splitClipAtPlayhead = useEditor((s) => s.splitClipAtPlayhead);
   const showToast = useEditor((s) => s.showToast);
   const pushHistory = useEditor((s) => s.pushHistory);
+  const [showSlideModal, setShowSlideModal] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentWidth = Math.max(600, (resolved.totalDuration + 4) * zoom);
@@ -264,6 +266,15 @@ export default function Timeline() {
         <button
           type="button"
           className="btn text-xs py-1 px-2.5 shrink-0"
+          onClick={() => setShowSlideModal(true)}
+          title="Insert a title screen, chapter divider, or ending credits slide"
+        >
+          <SlideIcon className="w-3.5 h-3.5 text-sky-400" />
+          <span>Add Slide</span>
+        </button>
+        <button
+          type="button"
+          className="btn text-xs py-1 px-2.5 shrink-0"
           disabled={!canSplit}
           onClick={handleSplit}
           title={
@@ -408,6 +419,8 @@ export default function Timeline() {
           </div>
         </div>
       </div>
+
+      {showSlideModal && <SlideModal onClose={() => setShowSlideModal(false)} />}
     </div>
   );
 }

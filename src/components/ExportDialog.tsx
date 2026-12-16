@@ -55,6 +55,7 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   const resolved = useEditor((s) => s.resolved);
   const caps = useEditor((s) => s.caps);
   const showToast = useEditor((s) => s.showToast);
+  const setBlurVerticalBackground = useEditor((s) => s.setBlurVerticalBackground);
 
   const savedPrefs = useMemo(() => loadSavedExportPrefs(), []);
   const [lastOutputDir, setLastOutputDir] = useState<string | undefined>(
@@ -494,7 +495,14 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
-          <div className="rounded-xl bg-panelAlt/50 border border-edge/80 px-3 py-2.5">
+          <div className="rounded-xl bg-panelAlt/50 border border-edge/80 px-3 py-2.5 space-y-2.5">
+            <Toggle
+              checked={Boolean(project.settings.blurVerticalBackground)}
+              disabled={busy}
+              onChange={(v) => setBlurVerticalBackground(v)}
+              label="Blurred background fill for vertical phone clips (replaces black bars)"
+            />
+            <div className="h-px bg-edge/60" />
             <Toggle
               checked={settings.useNvdec}
               disabled={busy}

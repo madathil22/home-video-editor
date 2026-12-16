@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEditor } from "@/state/projectStore";
 import { formatTime } from "@/lib/format";
@@ -8,9 +8,12 @@ import {
   FilePlusIcon,
   FilmIcon,
   FolderPlusIcon,
+  ImageIcon,
   LayersPlusIcon,
+  SlideIcon,
   XIcon,
 } from "./Icons";
+import SlideModal from "./SlideModal";
 
 const DRAG_THRESHOLD_PX = 6;
 
@@ -26,6 +29,7 @@ export default function MediaBin() {
   const selectMedia = useEditor((s) => s.selectMedia);
   const clearMediaSelection = useEditor((s) => s.clearMediaSelection);
   const mediaDrag = useEditor((s) => s.mediaDrag);
+  const [showSlideModal, setShowSlideModal] = useState(false);
 
   const usedCount = (mediaId: string) => timeline.filter((c) => c.mediaId === mediaId).length;
 
@@ -123,14 +127,32 @@ export default function MediaBin() {
         )}
       </div>
 
-      <div className="p-2.5 flex gap-1.5 shrink-0">
-        <button className="btn flex-1 text-xs py-1.5" onClick={() => void pickVideoFiles().then(importPaths)}>
-          <FilePlusIcon className="w-3.5 h-3.5 text-cyan-400" />
-          <span>Add files</span>
-        </button>
-        <button className="btn flex-1 text-xs py-1.5" onClick={() => void pickVideoFolder().then(importPaths)}>
-          <FolderPlusIcon className="w-3.5 h-3.5 text-violet-400" />
-          <span>Add folder</span>
+      <div className="p-2.5 space-y-1.5 shrink-0">
+        <div className="flex gap-1.5">
+          <button
+            className="btn flex-1 text-xs py-1.5"
+            onClick={() => void pickVideoFiles().then(importPaths)}
+            title="Import video clips or photos"
+          >
+            <FilePlusIcon className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Add files</span>
+          </button>
+          <button
+            className="btn flex-1 text-xs py-1.5"
+            onClick={() => void pickVideoFolder().then(importPaths)}
+            title="Import all videos and photos from a folder"
+          >
+            <FolderPlusIcon className="w-3.5 h-3.5 text-violet-400" />
+            <span>Add folder</span>
+          </button>
+        </div>
+        <button
+          className="btn w-full text-xs py-1.5"
+          onClick={() => setShowSlideModal(true)}
+          title="Insert a title screen, chapter divider, or ending credits slide"
+        >
+          <SlideIcon className="w-3.5 h-3.5 text-sky-400" />
+          <span>Add Slide</span>
         </button>
       </div>
 
@@ -159,9 +181,9 @@ export default function MediaBin() {
                             border border-cyan-400/30 grid place-items-center text-cyan-300">
               <FilmIcon className="w-5 h-5" />
             </div>
-            <div className="text-xs font-medium text-slate-300">No clips imported</div>
+            <div className="text-xs font-medium text-slate-300">No media imported</div>
             <div className="text-[11px] text-slate-500 leading-relaxed">
-              Drop video files anywhere here, or use the buttons above.
+              Drop video or photo files anywhere here, or use the buttons above.
             </div>
           </div>
         )}
@@ -211,9 +233,21 @@ export default function MediaBin() {
 
               <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
                 <div className="truncate text-xs font-medium text-slate-100">{m.fileName}</div>
-                <div className="text-[10px] text-slate-400 font-mono">
-                  {m.height >= 2160 ? "4K" : `${m.height}p`}
-                  {m.fps >= 1 && ` · ${Math.round(m.fps)}fps`}
+                <div className="text-[10px] text-slate-400 font-mono flex items-center gap-1">
+                  {m.kind === "image" ? (
+                    <>
+                      <ImageIcon className="w-3 h-3 text-violet-300" />
+                      <span className="text-violet-300">Photo</span>
+                      <span>
+                        · {m.width}×{m.height}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      {m.height >= 2160 ? "4K" : `${m.height}p`}
+                      {m.fps >= 1 && ` · ${Math.round(m.fps)}fps`}
+                    </>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5 text-[10px]">
                   <span
@@ -231,7 +265,7 @@ export default function MediaBin() {
                   {status === "working" && <span className="text-amber-300">preparing…</span>}
                   {status === "pending" && <span className="text-slate-500">queued</span>}
                   {status === "error" && <span className="text-rose-400">preview failed</span>}
-                  {!m.hasAudio && (
+                  {m.kind !== "image" && !m.hasAudio && (
                     <span className="text-slate-500 bg-white/5 px-1 rounded">muted</span>
                   )}
                 </div>
@@ -270,6 +304,8 @@ export default function MediaBin() {
           )}
         </div>
       )}
+
+      {showSlideModal && <SlideModal onClose={() => setShowSlideModal(false)} />}
     </div>
   );
 }

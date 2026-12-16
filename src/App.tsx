@@ -572,7 +572,7 @@ export default function App() {
               <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400 to-violet-600 grid place-items-center">
                 <FilmIcon className="w-4 h-4 text-white" />
               </div>
-              <span>Drop videos or music to import</span>
+              <span>Drop videos, photos, or music to import</span>
             </div>
           </div>
         </div>

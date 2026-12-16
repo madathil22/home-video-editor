@@ -35,6 +35,7 @@ const sampleMedia: MediaItem = {
   id: "m1",
   path: "D:\\Videos\\clip1.mp4",
   fileName: "clip1.mp4",
+  kind: "video",
   proxyPath: null,
   thumbnailPath: null,
   duration: 12.5,

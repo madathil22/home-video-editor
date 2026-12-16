@@ -5,12 +5,16 @@ export interface ProjectSettings {
   width: number;
   height: number;
   fps: number;
+  blurVerticalBackground: boolean;
 }
+
+export type MediaKind = "video" | "image";
 
 export interface MediaItem {
   id: string;
   path: string;
   fileName: string;
+  kind: MediaKind;
   proxyPath: string | null;
   thumbnailPath: string | null;
   duration: number;
@@ -23,12 +27,24 @@ export interface MediaItem {
   creationTime: string | null;
 }
 
+export type SlideTheme = "midnight" | "sunset" | "ocean" | "cinema";
+
+export interface SlideConfig {
+  title: string;
+  subtitle: string;
+  theme: SlideTheme;
+  fadeIn: number;
+  fadeOut: number;
+}
+
 export interface Clip {
   id: string;
   mediaId: string;
   inPoint: number;
   outPoint: number;
   muted: boolean;
+  kenBurns?: boolean;
+  slide?: SlideConfig | null;
 }
 
 /** The transition applied to every boundary by "Apply to all". */
@@ -185,13 +201,67 @@ export interface CacheStats {
 
 export const emptyProject = (): Project => ({
   version: 1,
-  settings: { width: 3840, height: 2160, fps: 30 },
+  settings: { width: 3840, height: 2160, fps: 30, blurVerticalBackground: false },
   media: [],
   timeline: [],
   defaultTransition: { kind: "fade", duration: 1.0, enabled: true },
   transitionOverrides: [],
   music: null,
 });
+
+export interface SlideThemeStyle {
+  id: SlideTheme;
+  label: string;
+  gradientCss: string;
+  accentHex: string;
+  titleHex: string;
+  subtitleHex: string;
+}
+
+export const SLIDE_THEMES: Record<SlideTheme, SlideThemeStyle> = {
+  midnight: {
+    id: "midnight",
+    label: "Midnight",
+    gradientCss: "linear-gradient(135deg, #0b1021 0%, #162447 100%)",
+    accentHex: "#22d3ee",
+    titleHex: "#ffffff",
+    subtitleHex: "#cbd5e1",
+  },
+  sunset: {
+    id: "sunset",
+    label: "Sunset",
+    gradientCss: "linear-gradient(135deg, #26101e 0%, #4a1d24 100%)",
+    accentHex: "#fb923c",
+    titleHex: "#ffffff",
+    subtitleHex: "#fde68a",
+  },
+  ocean: {
+    id: "ocean",
+    label: "Ocean",
+    gradientCss: "linear-gradient(135deg, #061b26 0%, #0f3b4c 100%)",
+    accentHex: "#2dd4bf",
+    titleHex: "#ffffff",
+    subtitleHex: "#bae6fd",
+  },
+  cinema: {
+    id: "cinema",
+    label: "Cinema",
+    gradientCss: "linear-gradient(135deg, #0a0a0d 0%, #1a1a22 100%)",
+    accentHex: "#eab308",
+    titleHex: "#ffffff",
+    subtitleHex: "#d4d4d8",
+  },
+};
+
+export const SLIDE_THEME_LIST: SlideThemeStyle[] = [
+  SLIDE_THEMES.midnight,
+  SLIDE_THEMES.sunset,
+  SLIDE_THEMES.ocean,
+  SLIDE_THEMES.cinema,
+];
+
+export const DEFAULT_SLIDE_DURATION = 4.0;
+export const DEFAULT_IMAGE_DURATION = 4.0;
 
 /**
  * Transitions surfaced first in the picker. The full runtime-enumerated list
@@ -212,4 +282,5 @@ export const CURATED_TRANSITIONS = [
 ] as const;
 
 export const VIDEO_EXTENSIONS = ["mp4", "mov", "mkv", "avi", "m4v", "mts", "m2ts", "webm"];
+export const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "webp", "bmp", "heic"];
 export const AUDIO_EXTENSIONS = ["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus"];
