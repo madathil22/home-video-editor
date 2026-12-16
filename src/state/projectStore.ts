@@ -95,6 +95,7 @@ interface EditorState {
   setZoom: (zoom: number) => void;
 
   loadProject: (project: Project, path: string | null) => void;
+  restoreProject: (project: Project, path: string | null) => void;
   markSaved: (path: string) => void;
 }
 
@@ -435,6 +436,27 @@ export const useEditor = create<EditorState>((set, get) => ({
       selectedMediaIds: [],
       mediaDrag: null,
       playhead: 0,
+      isPlaying: false,
+      proxyStatus: Object.fromEntries(
+        project.media.map((m) => [m.id, m.proxyPath ? "done" : "pending"])
+      ) as Record<string, ProxyStatus>,
+    });
+    void get().refreshResolved();
+  },
+
+  restoreProject: (project, path) => {
+    set({
+      project,
+      projectPath: path,
+      dirty: true,
+      past: [],
+      future: [],
+      selectedClipIds: [],
+      selectedBoundary: null,
+      selectedMediaIds: [],
+      mediaDrag: null,
+      playhead: 0,
+      isPlaying: false,
       proxyStatus: Object.fromEntries(
         project.media.map((m) => [m.id, m.proxyPath ? "done" : "pending"])
       ) as Record<string, ProxyStatus>,

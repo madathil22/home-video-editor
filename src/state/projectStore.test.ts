@@ -90,3 +90,18 @@ describe("media selection", () => {
     expect(useEditor.getState().selectedMediaIds).toEqual(["b"]);
   });
 });
+
+describe("restoreProject", () => {
+  it("loads a recovered project while keeping dirty=true and stopping playback", () => {
+    useEditor.setState({ isPlaying: true, playhead: 8, dirty: false });
+    const recovered = { ...emptyProject(), media: [media("x")] };
+    useEditor.getState().restoreProject(recovered, "D:\\Trips\\recovered.hveproj");
+
+    const state = useEditor.getState();
+    expect(state.dirty).toBe(true);
+    expect(state.isPlaying).toBe(false);
+    expect(state.playhead).toBe(0);
+    expect(state.projectPath).toBe("D:\\Trips\\recovered.hveproj");
+    expect(state.project.media.map((m) => m.id)).toEqual(["x"]);
+  });
+});
