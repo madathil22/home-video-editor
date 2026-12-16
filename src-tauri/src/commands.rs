@@ -1,6 +1,7 @@
 use parking_lot::Mutex;
 use tauri::{AppHandle, State};
 
+use crate::disk::{check_export_disk_space_for, DiskSpaceReport};
 use crate::ffmpeg::caps::Capabilities;
 use crate::ffmpeg::export::{
     run_segmented_export, ExportState, SegmentJob, GPU_CHUNK_CONCURRENCY,
@@ -141,6 +142,16 @@ pub async fn plan_export(
             concat.join(" ")
         ),
     })
+}
+
+#[tauri::command]
+pub fn check_export_disk_space(
+    output_path: String,
+    duration_secs: f64,
+    bitrate_mbps: u32,
+    audio_bitrate_kbps: u32,
+) -> CmdResult<DiskSpaceReport> {
+    check_export_disk_space_for(&output_path, duration_secs, bitrate_mbps, audio_bitrate_kbps)
 }
 
 #[tauri::command]

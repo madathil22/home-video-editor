@@ -148,6 +148,26 @@ export interface ExportPlan {
   commandPreview: string;
 }
 
+export type DiskSpaceSeverity = "ok" | "warning" | "critical";
+
+export interface DriveSpaceInfo {
+  label: string;
+  path: string;
+  availableBytes: number;
+  requiredBytes: number;
+  severity: DiskSpaceSeverity;
+}
+
+export interface DiskSpaceReport {
+  estimatedTempBytes: number;
+  estimatedOutputBytes: number;
+  sameDrive: boolean;
+  tempDrive: DriveSpaceInfo;
+  outputDrive: DriveSpaceInfo | null;
+  overallSeverity: DiskSpaceSeverity;
+  message: string | null;
+}
+
 export interface ExportProgressEvent {
   fraction: number;
   outTime: number;
