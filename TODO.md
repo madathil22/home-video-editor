@@ -14,8 +14,15 @@
 - [ ] **Pre-export disk space check**:
   - Verify sufficient free space on both the temp workdir drive (uncompressed PCM chunk intermediates) and destination drive before starting a long 4K export.
 
-## 1. Release & Real-Footage Validation (`v0.3.0`)
+## 1. Installer, Auto-Updates & `v0.3.0` Release
 
+- [ ] **Polished one-click Windows Installer (NSIS)**:
+  - Builds on the existing `nsis` bundle in `src-tauri/tauri.conf.json` and `.github/workflows/release.yml` (`Home Video Editor_<version>_x64-setup.exe` with `ffmpeg`/`ffprobe` bundled — zero manual setup).
+  - Add Desktop & Start Menu shortcuts, `.hveproj` file association (double-click a saved project to open the app), updated Neon Studio app icon, and SmartScreen notes (plus optional Authenticode signing later).
+- [ ] **Electron-style automatic in-app updates from GitHub Releases**:
+  - Supported natively in Tauri v2 via `tauri-plugin-updater` + `tauri-plugin-process` (downloads in the background, verifies cryptographic signature, silently updates NSIS install, and relaunches).
+  - Generate Tauri signing keypair (`TAURI_SIGNING_PRIVATE_KEY` in GitHub Secrets, public key in `src-tauri/tauri.conf.json`), set `bundle.createUpdaterArtifacts: true`, and configure `.github/workflows/release.yml` to publish `latest.json` + `.sig` on every `v*` tag.
+  - Add background startup check + *"Check for updates"* menu/button with a friendly *"Update & Restart"* banner and download progress bar.
 - [ ] **Bump version & cut `v0.3.0` release**:
   - Update version to `0.3.0` in `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`.
   - Update `CHANGELOG.md` for `0.3.0` (drag media from bin to timeline, 4-clip chunked export + 2× GPU concurrency, Fast/Balanced/High quality presets, Neon Studio UI).
@@ -59,8 +66,6 @@
   - One-click *"Save frame as cover image"* button in the preview player for YouTube/Facebook thumbnails.
 - [ ] **Visible undo / redo history**:
   - History popover listing recent edits so users can inspect and jump back multiple steps.
-- [ ] **In-app updates**:
-  - Wire `tauri-plugin-updater` against GitHub Releases so installed Windows builds check and apply updates in-app.
 - [ ] **Keyboard shortcuts cheat sheet (`?`)**:
   - Quick modal listing playback, split, trim, undo, and export shortcuts.
 
