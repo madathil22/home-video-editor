@@ -99,10 +99,14 @@ keeps `args.txt` clean enough to splat straight back into ffmpeg.
 
 ## Export speed
 
-Export renders the timeline as many small ffmpeg jobs and stitches them with
-the concat demuxer. This is a **correctness** requirement, not an optimisation:
-a single filtergraph over the whole timeline runs out of memory well before a
-realistic project. See `src-tauri/src/ffmpeg/segmented.rs`.
+Export renders the timeline as contiguous **4-clip chunks** (bodies and `xfade`
+overlaps joined by the `concat` filter into one NVENC encode per chunk), running
+up to **2 chunks in parallel on GPU** (sequential on CPU fallback), and stitches
+them with the concat demuxer (`-c:v copy`) while laying background music over
+the top. This is both a **correctness** requirement and a speed optimisation: a
+single filtergraph over the whole timeline runs out of memory well before a
+realistic project. See `src-tauri/src/ffmpeg/segmented.rs` and
+`src-tauri/src/ffmpeg/export.rs`.
 
 Two separate bugs killed the original single-graph exporter, both only visible
 at realistic scale:
@@ -123,13 +127,13 @@ used three clips, never reached either failure, and was wrong.
 
 | Approach | Wall clock | Peak RAM | Notes |
 |---|---|---|---|
-| Segmented, one job per segment (current) | 98 s | low | 31 jobs + concat |
+| Segmented, one job per segment (v0.2.0) | 98 s | low | 31 jobs + concat |
 | Same, 4 segments batched per ffmpeg process | 98 s | low | no gain at all |
 | Same, 8 segments batched per process | — | — | fails with -12 |
 | Two segment jobs in parallel | ~75 s | low | 8 segments: 23.7 s → 17.6 s |
 | One graph, whole timeline, concat filter | 66 s | 9.2 GB | writes the MP4 directly |
 | One graph, one input per clip + `split` | 54 s | 9.5 GB | fewest decodes |
-| **Chunked graph, 4 clips per chunk** | **71 s** | **4.3 GB** | 4 jobs + concat |
+| **Chunked graph, 4 clips per chunk (current)** | **71 s** | **4.3 GB** | 4 jobs + concat (runs 2 in parallel on GPU) |
 | Chunked graph, 8 clips per chunk | 67 s | 6.1 GB | 2 jobs + concat |
 
 What this says:
@@ -146,19 +150,18 @@ What this says:
   lookahead, spatial/temporal AQ and B-frame refs**. Dropping to `-preset p4`
   is ~40% faster at the same output size.
 
-### Next step (not yet built)
+### Speed / quality presets
 
-Render each contiguous run of ~4 clips as one graph — bodies and `xfade`
-overlaps joined by the `concat` filter into a single NVENC encode — and keep
-the existing concat demuxer pass to stitch the chunks and lay the music over
-the top. That is ~30% faster than today at bounded memory, and it collapses 31
-processes into 4. Prototypes that produced the table above are in
-`tools/prototypes/`: `mkconcat.cjs` (whole timeline), `mkconcat2.cjs` (one input
-per clip), `mkchunk.cjs` (chunked; the one to port to Rust).
+The Export dialog exposes three presets (defaulting to **Balanced**):
 
-Beyond that: running two chunk jobs concurrently was worth ~27% on segments and
-should compose with chunking, and an export speed/quality control could expose
-the `p4`/`p6` tradeoff instead of always paying for `p6`.
+- **Fast** — NVENC `-preset p4` without lookahead/AQ overhead (`veryfast` on CPU).
+- **Balanced** *(default)* — NVENC `-preset p4 -tune hq` with lookahead and AQ (`fast` on CPU).
+- **High quality** — NVENC `-preset p6 -tune hq` with lookahead and AQ (`medium` on CPU).
+
+The prototype scripts that produced the benchmark table above remain in
+`tools/prototypes/` (`mkconcat.cjs`, `mkconcat2.cjs`, `mkchunk.cjs`) for
+reference.
+
 ## Keyboard
 
 | Key | Action |

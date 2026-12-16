@@ -2,14 +2,16 @@ use parking_lot::Mutex;
 use tauri::{AppHandle, State};
 
 use crate::ffmpeg::caps::Capabilities;
-use crate::ffmpeg::export::{run_segmented_export, ExportState, SegmentJob};
+use crate::ffmpeg::export::{
+    run_segmented_export, ExportState, SegmentJob, GPU_CHUNK_CONCURRENCY,
+};
 use crate::ffmpeg::filtergraph::ExportSettings;
 use crate::ffmpeg::probe::{probe_audio, probe_video, AudioInfo};
 use crate::ffmpeg::proxy::{
     cache_stats, clear_cache, ensure_proxy, CacheStats, ProxyQueue, ProxyResult,
 };
 use crate::ffmpeg::segmented::{
-    concat_args, concat_list, plan_segments, segment_args, SegmentKind,
+    chunk_args, concat_args, concat_list, plan_chunks, DEFAULT_CHUNK_SIZE,
 };
 use crate::ffmpeg::{caps as caps_mod, proxy};
 use crate::project::{resolve_timeline, MediaItem, Project, ResolvedTimeline};
@@ -105,30 +107,36 @@ pub async fn plan_export(
     let caps = caps_for(&app, &cache).await;
 
     let resolved = resolve_timeline(&project);
-    let segments = plan_segments(&project, &resolved).map_err(err)?;
+    let chunks = plan_chunks(&project, &resolved, DEFAULT_CHUNK_SIZE).map_err(err)?;
     let prefer_hevc = settings.codec.eq_ignore_ascii_case("hevc");
+    let hardware = caps.uses_hardware(prefer_hevc);
+    let concurrency = if hardware { GPU_CHUNK_CONCURRENCY } else { 1 };
 
-    let transitions = segments
-        .iter()
-        .filter(|s| matches!(s.kind, SegmentKind::Transition { .. }))
-        .count();
-    let first = segments
+    let transitions: usize = chunks.iter().map(|c| c.transition_count).sum();
+    let first = chunks
         .first()
-        .map(|s| segment_args(&project, s, &caps, &settings, "segment00000.mkv"))
+        .map(|c| chunk_args(&project, &resolved, c, &caps, &settings, "chunk00000.mkv"))
         .transpose()
         .map_err(err)?
+        .map(|b| b.args)
         .unwrap_or_default();
-    let concat = concat_args(&project, &settings, "segments.txt", resolved.total_duration);
+    let concat = concat_args(&project, &settings, "chunks.txt", resolved.total_duration);
+    let parallel_note = if concurrency > 1 && chunks.len() > 1 {
+        format!(", {concurrency} parallel")
+    } else {
+        String::new()
+    };
 
     Ok(ExportPlan {
         total_duration: resolved.total_duration,
         encoder: caps.video_encoder(prefer_hevc).to_string(),
-        hardware: caps.uses_hardware(prefer_hevc),
+        hardware,
         command_preview: format!(
-            "{} segments ({} transitions), then one concat pass.\n\n\
-             # first segment\nffmpeg {}\n\n# stitch\nffmpeg {}",
-            segments.len(),
+            "{} chunks ({} transitions{}), then one concat pass.\n\n\
+             # first chunk\nffmpeg {}\n\n# stitch\nffmpeg {}",
+            chunks.len(),
             transitions,
+            parallel_note,
             first.join(" "),
             concat.join(" ")
         ),
@@ -146,30 +154,42 @@ pub async fn start_export(
     let caps = caps_for(&app, &cache).await;
 
     let resolved = resolve_timeline(&project);
-    let segments = plan_segments(&project, &resolved).map_err(err)?;
+    let chunks = plan_chunks(&project, &resolved, DEFAULT_CHUNK_SIZE).map_err(err)?;
+    let prefer_hevc = settings.codec.eq_ignore_ascii_case("hevc");
+    let concurrency = if caps.uses_hardware(prefer_hevc) {
+        GPU_CHUNK_CONCURRENCY
+    } else {
+        1
+    };
 
-    // Each segment renders to its own file in a scratch directory that is
+    // Each chunk renders to its own file in a scratch directory that is
     // removed when the export ends.
     let workdir = std::env::temp_dir().join(format!("hve-export-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&workdir)
         .map_err(|e| format!("could not create the working directory: {e}"))?;
 
-    let mut jobs = Vec::with_capacity(segments.len());
-    let mut paths = Vec::with_capacity(segments.len());
-    for (i, segment) in segments.iter().enumerate() {
-        let path = workdir.join(format!("seg{i:05}.mkv"));
+    let mut jobs = Vec::with_capacity(chunks.len());
+    let mut paths = Vec::with_capacity(chunks.len());
+    for (i, chunk) in chunks.iter().enumerate() {
+        let path = workdir.join(format!("chunk{i:05}.mkv"));
         let path_str = path.to_string_lossy().to_string();
-        let args = segment_args(&project, segment, &caps, &settings, &path_str).map_err(err)?;
+        let graph_path = workdir.join(format!("chunk{i:05}.graph"));
+        let mut built =
+            chunk_args(&project, &resolved, chunk, &caps, &settings, &path_str).map_err(err)?;
+        if let Some(graph) = built.use_filter_script(&graph_path.to_string_lossy()) {
+            std::fs::write(&graph_path, graph)
+                .map_err(|e| format!("could not write the chunk filtergraph: {e}"))?;
+        }
         jobs.push(SegmentJob {
-            args,
-            duration: segment.duration,
+            args: built.args,
+            duration: chunk.duration,
         });
         paths.push(path_str);
     }
 
-    let list_path = workdir.join("segments.txt");
+    let list_path = workdir.join("chunks.txt");
     std::fs::write(&list_path, concat_list(&paths))
-        .map_err(|e| format!("could not write the segment list: {e}"))?;
+        .map_err(|e| format!("could not write the chunk list: {e}"))?;
 
     let concat = concat_args(
         &project,
@@ -186,6 +206,7 @@ pub async fn start_export(
         resolved.total_duration,
         settings.output_path.clone(),
         workdir,
+        concurrency,
     )
     .await
     .map_err(err)

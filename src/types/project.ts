@@ -110,6 +110,8 @@ export interface Capabilities {
   transitions: string[];
 }
 
+export type ExportPreset = "fast" | "balanced" | "quality";
+
 export interface ExportSettings {
   outputPath: string;
   width: number;
@@ -120,6 +122,7 @@ export interface ExportSettings {
   bitrateMbps: number;
   audioBitrateKbps: number;
   useNvdec: boolean;
+  preset: ExportPreset;
 }
 
 export interface ExportPlan {
