@@ -2,6 +2,10 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
 use super::caps::Capabilities;
+use super::visual::{
+    fit_canvas_chain, image_video_chain, should_blur_background, slide_lavfi_spec,
+    slide_video_chain,
+};
 use crate::project::{MusicTrack, Project, ResolvedTimeline};
 
 /// Speed/quality preset controlling encoder tuning flags.
@@ -249,24 +253,50 @@ pub fn build_export_args(
     let mut silent_inputs: Vec<Option<usize>> = Vec::new();
 
     for clip in &project.timeline {
+        if let Some(slide) = clip.slide.as_ref() {
+            args.push("-f".into());
+            args.push("lavfi".into());
+            args.push("-i".into());
+            args.push(slide_lavfi_spec(slide, w, h, fps));
+            clip_inputs.push(input_index);
+            input_index += 1;
+            continue;
+        }
+
         let media = project
             .media_for(&clip.media_id)
             .ok_or_else(|| anyhow!("Clip references media that is no longer in the project."))?;
 
-        // `-hwaccel` is an input option, so it must be repeated before each -i.
-        if settings.use_nvdec {
-            args.push("-hwaccel".into());
-            args.push("cuda".into());
+        if media.is_image() {
+            args.push("-loop".into());
+            args.push("1".into());
+            args.push("-framerate".into());
+            args.push(fmt(fps));
+            args.push("-t".into());
+            args.push(fmt(clip.duration()));
+            args.push("-i".into());
+            args.push(media.path.clone());
+        } else {
+            // `-hwaccel` is an input option, so it must be repeated before each -i.
+            if settings.use_nvdec {
+                args.push("-hwaccel".into());
+                args.push("cuda".into());
+            }
+            args.push("-i".into());
+            args.push(media.path.clone());
         }
-        args.push("-i".into());
-        args.push(media.path.clone());
         clip_inputs.push(input_index);
         input_index += 1;
     }
 
     for clip in &project.timeline {
-        let media = project.media_for(&clip.media_id).unwrap();
-        if media.has_audio && !clip.muted {
+        let has_real_audio = if clip.is_slide() {
+            false
+        } else {
+            let media = project.media_for(&clip.media_id).unwrap();
+            !media.is_image() && media.has_audio && !clip.muted
+        };
+        if has_real_audio {
             silent_inputs.push(None);
         } else {
             args.push("-f".into());
@@ -297,19 +327,45 @@ pub fn build_export_args(
 
     for (i, clip) in project.timeline.iter().enumerate() {
         let src = clip_inputs[i];
-        // scale+pad rather than a bare scale so mixed aspect ratios letterbox
-        // instead of stretching. setsar/settb/fps satisfy xfade's requirement
-        // that both inputs share size, SAR, timebase and a constant frame rate.
-        graph.push(format!(
-            "[{src}:v:0]trim=start={}:end={},setpts=PTS-STARTPTS,fps={},\
-scale={w}:{h}:force_original_aspect_ratio=decrease,\
-pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,format={work_format},settb=AVTB[v{i}]",
-            fmt(clip.in_point),
-            fmt(clip.out_point),
-            fmt(fps),
-        ));
-
         let dur = clip.duration();
+
+        if let Some(slide) = clip.slide.as_ref() {
+            let chain = slide_video_chain(src, slide, dur, w, h, fps);
+            graph.push(format!("{chain},format={work_format}[v{i}]"));
+        } else {
+            let media = project.media_for(&clip.media_id).unwrap();
+            let blur = should_blur_background(
+                media,
+                w,
+                h,
+                project.settings.blur_vertical_background,
+            );
+            if media.is_image() {
+                let chain = image_video_chain(
+                    src,
+                    dur,
+                    w,
+                    h,
+                    fps,
+                    clip.ken_burns,
+                    blur,
+                    &format!("i{i}"),
+                );
+                graph.push(format!("{chain},format={work_format}[v{i}]"));
+            } else {
+                // scale+pad (or blurred backdrop fill) so mixed aspect ratios
+                // never stretch. setsar/settb/fps satisfy xfade's requirement
+                // that both inputs share size, SAR, timebase and constant fps.
+                let prefix = format!(
+                    "[{src}:v:0]trim=start={}:end={},setpts=PTS-STARTPTS,fps={},",
+                    fmt(clip.in_point),
+                    fmt(clip.out_point),
+                    fmt(fps),
+                );
+                let fitted = fit_canvas_chain(&prefix, w, h, blur, &format!("i{i}"));
+                graph.push(format!("{fitted},format={work_format},settb=AVTB[v{i}]"));
+            }
+        }
         match silent_inputs[i] {
             Some(silent) => graph.push(format!(
                 "[{silent}:a:0]atrim=start=0:end={},asetpts=PTS-STARTPTS,\
@@ -431,6 +487,7 @@ mod tests {
             id: id.into(),
             path: format!("C:\\video\\{id}.mp4"),
             file_name: format!("{id}.mp4"),
+            kind: crate::project::MediaKind::Video,
             proxy_path: None,
             thumbnail_path: None,
             duration: 60.0,
@@ -451,6 +508,8 @@ mod tests {
             in_point: 0.0,
             out_point: dur,
             muted: false,
+            ken_burns: false,
+            slide: None,
         }
     }
 
@@ -918,5 +977,77 @@ mod tests {
         }"#;
         let parsed: ExportSettings = serde_json::from_str(json).unwrap();
         assert_eq!(parsed.preset, ExportPreset::Balanced);
+    }
+
+    #[test]
+    fn single_graph_supports_slides_photos_ken_burns_and_vertical_blur() {
+        let mut p = Project::default();
+        p.settings.blur_vertical_background = true;
+
+        let mut portrait_vid = media("v0", true);
+        portrait_vid.width = 1080;
+        portrait_vid.height = 1920;
+
+        let portrait_img = MediaItem {
+            id: "p0".into(),
+            path: "C:\\photos\\img.png".into(),
+            file_name: "img.png".into(),
+            kind: crate::project::MediaKind::Image,
+            proxy_path: None,
+            thumbnail_path: None,
+            duration: 4.0,
+            width: 1080,
+            height: 1920,
+            fps: 0.0,
+            has_audio: false,
+            rotation: 0,
+            video_codec: "png".into(),
+            creation_time: None,
+        };
+
+        p.media.push(portrait_vid);
+        p.media.push(portrait_img);
+
+        p.timeline.push(Clip {
+            id: "c0".into(),
+            media_id: String::new(),
+            in_point: 0.0,
+            out_point: 3.0,
+            muted: true,
+            ken_burns: false,
+            slide: Some(crate::project::SlideConfig {
+                title: "Intro Slide".into(),
+                subtitle: "Subtitle".into(),
+                theme: "sunset".into(),
+                fade_in: 0.5,
+                fade_out: 0.5,
+            }),
+        });
+        p.timeline.push(clip("c1", "v0", 4.0));
+        p.timeline.push(Clip {
+            id: "c2".into(),
+            media_id: "p0".into(),
+            in_point: 0.0,
+            out_point: 4.0,
+            muted: false,
+            ken_burns: true,
+            slide: None,
+        });
+
+        let r = resolve_timeline(&p);
+        let settings = ExportSettings {
+            use_nvdec: true,
+            ..Default::default()
+        };
+        let built = build_export_args(&p, &r, &hw_caps(), &settings).unwrap();
+        let g = graph_of(&built.args);
+
+        assert_eq!(built.args.iter().filter(|a| *a == "-hwaccel").count(), 1);
+        assert!(built.args.iter().any(|a| a.contains("gradients=")));
+        assert!(built.args.iter().any(|a| a == "-loop"));
+        assert!(g.contains("drawtext="), "{g}");
+        assert!(g.contains("gblur=sigma=28"), "{g}");
+        assert!(g.contains("zoompan=z='1+0.08*on/119'"), "{g}");
+        assert!((built.total_duration - 9.0).abs() < 1e-9);
     }
 }

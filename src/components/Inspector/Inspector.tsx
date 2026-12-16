@@ -4,11 +4,12 @@ import { CpuChipIcon, InfoIcon, SlidersIcon } from "../Icons";
 import ClipInspector from "./ClipInspector";
 import TransitionInspector from "./TransitionInspector";
 import MusicInspector from "./MusicInspector";
-import { Section } from "./fields";
+import { Section, Toggle } from "./fields";
 
 export default function Inspector() {
   const caps = useEditor((s) => s.caps);
   const settings = useEditor((s) => s.project.settings);
+  const setBlurVerticalBackground = useEditor((s) => s.setBlurVerticalBackground);
   const resolved = useEditor((s) => s.resolved);
   const hasSelection = useEditor(
     (s) => s.selectedClipIds.length > 0 || s.selectedBoundary !== null
@@ -63,6 +64,14 @@ export default function Inspector() {
               {formatTime(resolved.totalDuration)}
             </div>
           </div>
+        </div>
+
+        <div className="rounded-xl bg-panelAlt/50 border border-edge/80 px-2.5 py-2">
+          <Toggle
+            checked={Boolean(settings.blurVerticalBackground)}
+            onChange={(v) => setBlurVerticalBackground(v)}
+            label="Blur background on vertical clips"
+          />
         </div>
 
         <div

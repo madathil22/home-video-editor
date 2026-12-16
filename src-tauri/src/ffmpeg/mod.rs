@@ -5,6 +5,7 @@ pub mod probe;
 pub mod progress;
 pub mod proxy;
 pub mod segmented;
+pub mod visual;
 
 use anyhow::{anyhow, Result};
 use tauri::AppHandle;

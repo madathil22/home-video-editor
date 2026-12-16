@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import * as ipc from "@/lib/ipc";
+import { slotIndexAtTime } from "@/lib/timelineSlots";
+import type { SlidePlacement } from "@/lib/visual";
 import {
   emptyProject,
   type Capabilities,
@@ -8,6 +10,7 @@ import {
   type MusicTrack,
   type Project,
   type ResolvedTimeline,
+  type SlideConfig,
 } from "@/types/project";
 
 export type ProxyStatus = "pending" | "working" | "done" | "error";
@@ -63,6 +66,11 @@ interface EditorState {
   removeMedia: (mediaId: string) => void;
 
   addToTimeline: (mediaIds: string[], atIndex?: number) => void;
+  addSlide: (slide: SlideConfig, duration: number, placement?: SlidePlacement | number) => string;
+  updateClipSlide: (clipId: string, patch: Partial<SlideConfig>) => void;
+  setClipDuration: (clipId: string, duration: number) => void;
+  toggleClipKenBurns: (clipId: string) => void;
+  setBlurVerticalBackground: (enabled: boolean) => void;
   deleteSelectedClips: () => void;
   moveClip: (clipId: string, toIndex: number) => void;
   trimClip: (clipId: string, inPoint: number, outPoint: number, silent?: boolean) => void;
@@ -195,14 +203,18 @@ export const useEditor = create<EditorState>((set, get) => ({
 
     const media = [...project.media, ...fresh].sort(sortByShootingOrder);
 
-    // The first import defines the project format, the way an NLE adopts the
-    // settings of the first clip you drop in.
+    // The first *video* import defines the project format, the way an NLE
+    // adopts the settings of the first clip you drop in. Still photos keep the
+    // default 16:9 4K canvas so a 4:3 or portrait photo never shrinks it.
+    const hadVideo = project.media.some((m) => m.kind !== "image");
+    const firstVideo = fresh.find((m) => m.kind !== "image");
     const settings =
-      project.media.length === 0
+      !hadVideo && firstVideo
         ? {
-            width: fresh[0].width || project.settings.width,
-            height: fresh[0].height || project.settings.height,
-            fps: pickProjectFps(fresh[0].fps, project.settings.fps),
+            ...project.settings,
+            width: firstVideo.width || project.settings.width,
+            height: firstVideo.height || project.settings.height,
+            fps: pickProjectFps(firstVideo.fps, project.settings.fps),
           }
         : project.settings;
 
@@ -253,6 +265,7 @@ export const useEditor = create<EditorState>((set, get) => ({
         inPoint: 0,
         outPoint: media.duration,
         muted: false,
+        kenBurns: false,
       });
     }
     if (additions.length === 0) return;
@@ -263,6 +276,92 @@ export const useEditor = create<EditorState>((set, get) => ({
     const timeline = [...project.timeline];
     timeline.splice(at, 0, ...additions);
     get().commit({ ...project, timeline });
+  },
+
+  addSlide: (slide, duration, placement = "end") => {
+    const { project, resolved, playhead } = get();
+    const safeDuration = Math.max(0.5, Math.min(300, Number.isFinite(duration) ? duration : 4.0));
+    const id = crypto.randomUUID();
+    const clip: Clip = {
+      id,
+      mediaId: "",
+      inPoint: 0,
+      outPoint: safeDuration,
+      muted: true,
+      kenBurns: false,
+      slide: {
+        title: slide.title,
+        subtitle: slide.subtitle,
+        theme: slide.theme,
+        fadeIn: Math.max(0, slide.fadeIn),
+        fadeOut: Math.max(0, slide.fadeOut),
+      },
+    };
+    let at: number;
+    if (typeof placement === "number") {
+      at = Math.max(0, Math.min(project.timeline.length, placement));
+    } else if (placement === "start") {
+      at = 0;
+    } else if (placement === "playhead") {
+      at =
+        resolved.clips.length > 0
+          ? slotIndexAtTime(resolved.clips, playhead)
+          : project.timeline.length;
+    } else {
+      at = project.timeline.length;
+    }
+    const timeline = [...project.timeline];
+    timeline.splice(at, 0, clip);
+    get().commit({ ...project, timeline });
+    set({ selectedClipIds: [id], selectedBoundary: null });
+    return id;
+  },
+
+  updateClipSlide: (clipId, patch) => {
+    const { project } = get();
+    const existing = project.timeline.find((c) => c.id === clipId);
+    if (!existing?.slide) return;
+    const nextSlide: SlideConfig = {
+      ...existing.slide,
+      ...patch,
+      fadeIn: Math.max(0, patch.fadeIn ?? existing.slide.fadeIn),
+      fadeOut: Math.max(0, patch.fadeOut ?? existing.slide.fadeOut),
+    };
+    const timeline = project.timeline.map((c) =>
+      c.id === clipId ? { ...c, slide: nextSlide } : c
+    );
+    get().commit({ ...project, timeline });
+  },
+
+  setClipDuration: (clipId, duration) => {
+    const { project } = get();
+    const clip = project.timeline.find((c) => c.id === clipId);
+    if (!clip) return;
+    const media = project.media.find((m) => m.id === clip.mediaId);
+    const isFlexible = Boolean(clip.slide) || media?.kind === "image";
+    if (!isFlexible) return;
+    const safe = Math.max(0.2, Math.min(300, Number.isFinite(duration) ? duration : 4.0));
+    const timeline = project.timeline.map((c) =>
+      c.id === clipId ? { ...c, inPoint: 0, outPoint: safe } : c
+    );
+    get().commit({ ...project, timeline });
+  },
+
+  toggleClipKenBurns: (clipId) => {
+    const { project } = get();
+    const timeline = project.timeline.map((c) =>
+      c.id === clipId ? { ...c, kenBurns: !c.kenBurns } : c
+    );
+    get().commit({ ...project, timeline });
+  },
+
+  setBlurVerticalBackground: (enabled) => {
+    const { project } = get();
+    if (project.settings.blurVerticalBackground === enabled) return;
+    get().commit({
+      ...project,
+      settings: { ...project.settings, blurVerticalBackground: enabled },
+    });
   },
 
   deleteSelectedClips: () => {
@@ -297,12 +396,15 @@ export const useEditor = create<EditorState>((set, get) => ({
     const clip = project.timeline.find((c) => c.id === clipId);
     if (!clip) return;
     const media = project.media.find((m) => m.id === clip.mediaId);
-    if (!media) return;
+    const isFlexible = Boolean(clip.slide) || media?.kind === "image";
+    if (!isFlexible && !media) return;
 
-    // A clip must stay inside its source and keep at least a few frames.
-    const minLength = 0.1;
-    const lo = Math.max(0, Math.min(inPoint, media.duration - minLength));
-    const hi = Math.min(media.duration, Math.max(outPoint, lo + minLength));
+    // A video clip must stay inside its source; slides and still photos can be
+    // freely extended or shortened up to 5 minutes.
+    const minLength = 0.2;
+    const maxEnd = isFlexible ? 300 : media!.duration;
+    const lo = Math.max(0, Math.min(inPoint, maxEnd - minLength));
+    const hi = Math.min(maxEnd, Math.max(outPoint, lo + minLength));
 
     const timeline = project.timeline.map((c) =>
       c.id === clipId ? { ...c, inPoint: lo, outPoint: hi } : c

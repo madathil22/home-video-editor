@@ -1,7 +1,8 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { formatTime } from "@/lib/format";
-import type { Clip, MediaItem, ResolvedClip } from "@/types/project";
-import { Volume2Icon, VolumeXIcon } from "../Icons";
+import { normalizeSlideTheme } from "@/lib/visual";
+import { SLIDE_THEMES, type Clip, type MediaItem, type ResolvedClip } from "@/types/project";
+import { ImageIcon, SlideIcon, Volume2Icon, VolumeXIcon } from "../Icons";
 
 export default function ClipItem({
   clip,
@@ -26,6 +27,17 @@ export default function ClipItem({
 }) {
   const width = Math.max(2, layout.duration * zoom);
   const narrow = width < 90;
+  const slide = clip.slide ?? null;
+  const isImage = !slide && media?.kind === "image";
+  const slideTheme = slide ? SLIDE_THEMES[normalizeSlideTheme(slide.theme)] : null;
+  const label = slide
+    ? slide.title || slide.subtitle || "Untitled slide"
+    : (media?.fileName ?? "missing");
+  const tooltip = slide
+    ? `Slide: ${label}\n${formatTime(layout.duration)}`
+    : media
+      ? `${media.fileName}${isImage ? " (Photo)" : ""}\n${formatTime(layout.duration)}`
+      : "Missing media";
 
   return (
     <div
@@ -41,10 +53,13 @@ export default function ClipItem({
         onSelect(e.ctrlKey || e.metaKey || e.shiftKey);
         onStartMove(e);
       }}
-      title={media ? `${media.fileName}\n${formatTime(layout.duration)}` : "Missing media"}
+      title={tooltip}
     >
-      <div className="absolute inset-0 bg-panelAlt">
-        {media?.thumbnailPath && (
+      <div
+        className="absolute inset-0 bg-panelAlt"
+        style={slideTheme ? { background: slideTheme.gradientCss } : undefined}
+      >
+        {!slide && media?.thumbnailPath && (
           <img
             src={convertFileSrc(media.thumbnailPath)}
             className="w-full h-full object-cover opacity-55 group-hover:opacity-65 transition-opacity"
@@ -56,15 +71,22 @@ export default function ClipItem({
 
       <div className="absolute inset-0 bg-gradient-to-b from-slate-950/35 via-transparent to-slate-950/85" />
       <div
-        className={`absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-cyan-400 via-sky-400 to-violet-500 ${
-          selected ? "opacity-100" : "opacity-55 group-hover:opacity-90"
-        }`}
+        className={`absolute inset-x-0 top-0 h-[2px] ${
+          slide
+            ? ""
+            : isImage
+              ? "bg-gradient-to-r from-violet-400 via-fuchsia-400 to-cyan-400"
+              : "bg-gradient-to-r from-cyan-400 via-sky-400 to-violet-500"
+        } ${selected ? "opacity-100" : "opacity-60 group-hover:opacity-95"}`}
+        style={slideTheme ? { backgroundColor: slideTheme.accentHex } : undefined}
       />
 
       {!narrow && (
         <div className="absolute inset-x-0 top-1 px-2 flex items-center gap-1">
+          {slide && <SlideIcon className="w-3 h-3 text-sky-300 shrink-0" />}
+          {isImage && <ImageIcon className="w-3 h-3 text-violet-300 shrink-0" />}
           <span className="truncate text-[11px] font-medium text-slate-100 drop-shadow">
-            {media?.fileName ?? "missing"}
+            {label}
           </span>
         </div>
       )}
@@ -73,7 +95,17 @@ export default function ClipItem({
         <span className="px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-sm text-[10px] font-mono text-slate-200 tabular-nums">
           {formatTime(layout.duration)}
         </span>
-        {!narrow && (
+        {!narrow && slide && (
+          <span className="px-1.5 py-0.5 rounded bg-black/55 backdrop-blur-sm text-[9px] font-semibold uppercase tracking-wider text-sky-300">
+            Slide
+          </span>
+        )}
+        {!narrow && isImage && (
+          <span className="px-1.5 py-0.5 rounded bg-black/55 backdrop-blur-sm text-[9px] font-semibold uppercase tracking-wider text-violet-300">
+            {clip.kenBurns ? "Zoom" : "Photo"}
+          </span>
+        )}
+        {!narrow && !slide && !isImage && (
           <button
             data-handle="mute"
             className={`p-1 rounded bg-black/55 backdrop-blur-sm transition-colors ${

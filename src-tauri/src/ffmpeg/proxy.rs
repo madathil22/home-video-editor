@@ -7,11 +7,13 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Semaphore;
 
 use super::caps::Capabilities;
+use super::probe::is_image_path;
 use super::{capture, tail, FFMPEG};
 
 /// Proxy height. 720p keeps scrubbing instant while staying sharp enough to
 /// judge framing and pick trim points.
 const PROXY_HEIGHT: u32 = 720;
+const IMAGE_PREVIEW_HEIGHT: u32 = 1080;
 const THUMB_HEIGHT: u32 = 180;
 
 /// Two concurrent transcodes keeps the GPU/CPU busy without starving the UI or
@@ -95,6 +97,76 @@ pub async fn ensure_proxy(
             },
         );
     };
+
+    // Still photos never need a slow video proxy — only a fast resized
+    // thumbnail and a WebView-safe JPEG preview (also handles HEIC + EXIF
+    // auto-rotation in a single frame decode).
+    if is_image_path(source) {
+        let preview = dir.join(format!("{key}_preview.jpg"));
+        if !thumb.exists() {
+            emit("thumbnail");
+            let out = capture(
+                app,
+                FFMPEG,
+                vec![
+                    "-hide_banner".into(),
+                    "-v".into(),
+                    "error".into(),
+                    "-y".into(),
+                    "-i".into(),
+                    source.to_string(),
+                    "-frames:v".into(),
+                    "1".into(),
+                    "-vf".into(),
+                    format!("scale=-2:'min({THUMB_HEIGHT},ih)'"),
+                    "-q:v".into(),
+                    "4".into(),
+                    "-update".into(),
+                    "1".into(),
+                    thumb.to_string_lossy().to_string(),
+                ],
+            )
+            .await?;
+            if !out.success {
+                return Err(anyhow!("photo thumbnail failed: {}", tail(&out.stderr, 3)));
+            }
+        }
+        if !preview.exists() {
+            emit("proxy");
+            let out = capture(
+                app,
+                FFMPEG,
+                vec![
+                    "-hide_banner".into(),
+                    "-v".into(),
+                    "error".into(),
+                    "-y".into(),
+                    "-i".into(),
+                    source.to_string(),
+                    "-frames:v".into(),
+                    "1".into(),
+                    "-vf".into(),
+                    format!("scale=-2:'min({IMAGE_PREVIEW_HEIGHT},ih)'"),
+                    "-q:v".into(),
+                    "3".into(),
+                    "-update".into(),
+                    "1".into(),
+                    preview.to_string_lossy().to_string(),
+                ],
+            )
+            .await?;
+            if !out.success {
+                let _ = std::fs::remove_file(&preview);
+                return Err(anyhow!("photo preview failed: {}", tail(&out.stderr, 3)));
+            }
+        }
+        emit("done");
+        return Ok(ProxyResult {
+            media_id: media_id.to_string(),
+            proxy_path: preview.to_string_lossy().to_string(),
+            thumbnail_path: thumb.to_string_lossy().to_string(),
+        });
+    }
 
     if !thumb.exists() {
         emit("thumbnail");
