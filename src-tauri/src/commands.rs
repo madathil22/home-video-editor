@@ -1,11 +1,12 @@
 use parking_lot::Mutex;
 use tauri::{AppHandle, State};
 
+use crate::disk::{check_export_disk_space_for, DiskSpaceReport};
 use crate::ffmpeg::caps::Capabilities;
 use crate::ffmpeg::export::{
     run_segmented_export, ExportState, SegmentJob, GPU_CHUNK_CONCURRENCY,
 };
-use crate::ffmpeg::filtergraph::ExportSettings;
+use crate::ffmpeg::filtergraph::{capture_frame_args, ExportSettings};
 use crate::ffmpeg::probe::{probe_audio, probe_video, AudioInfo};
 use crate::ffmpeg::proxy::{
     cache_stats, clear_cache, ensure_proxy, CacheStats, ProxyQueue, ProxyResult,
@@ -189,6 +190,16 @@ pub async fn plan_export(
 }
 
 #[tauri::command]
+pub fn check_export_disk_space(
+    output_path: String,
+    duration_secs: f64,
+    bitrate_mbps: u32,
+    audio_bitrate_kbps: u32,
+) -> CmdResult<DiskSpaceReport> {
+    check_export_disk_space_for(&output_path, duration_secs, bitrate_mbps, audio_bitrate_kbps)
+}
+
+#[tauri::command]
 pub async fn start_export(
     app: AppHandle,
     state: State<'_, ExportState>,
@@ -320,6 +331,28 @@ pub async fn download_and_install_update(
 #[tauri::command]
 pub fn restart_app(app: AppHandle) {
     app.restart();
+}
+
+/// Extract a single crisp cover/thumbnail frame at timeline position `time`
+/// into `output_path` (PNG or JPEG) via the bundled ffmpeg sidecar.
+#[tauri::command]
+pub async fn capture_frame(
+    app: AppHandle,
+    project: Project,
+    time: f64,
+    output_path: String,
+) -> CmdResult<String> {
+    let args = capture_frame_args(&project, time, &output_path).map_err(err)?;
+    let out = crate::ffmpeg::capture(&app, crate::ffmpeg::FFMPEG, args)
+        .await
+        .map_err(err)?;
+    if !out.success {
+        return Err(format!(
+            "Could not save cover frame: {}",
+            crate::ffmpeg::tail(&out.stderr, 6)
+        ));
+    }
+    Ok(output_path)
 }
 
 #[cfg(test)]

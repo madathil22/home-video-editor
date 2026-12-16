@@ -1,6 +1,10 @@
+import { useState } from "react";
+import { save } from "@tauri-apps/plugin-dialog";
+import * as ipc from "@/lib/ipc";
 import { useEditor } from "@/state/projectStore";
 import { formatTimePrecise } from "@/lib/format";
 import {
+  CameraIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   FastForwardIcon,
@@ -36,12 +40,16 @@ function Btn({
 }
 
 export default function TransportControls() {
+  const project = useEditor((s) => s.project);
   const resolved = useEditor((s) => s.resolved);
   const playhead = useEditor((s) => s.playhead);
   const isPlaying = useEditor((s) => s.isPlaying);
   const setPlaying = useEditor((s) => s.setPlaying);
   const setPlayhead = useEditor((s) => s.setPlayhead);
-  const fps = useEditor((s) => s.project.settings.fps);
+  const showToast = useEditor((s) => s.showToast);
+  const fps = project.settings.fps;
+
+  const [capturing, setCapturing] = useState(false);
 
   const total = resolved.totalDuration;
   const empty = resolved.clips.length === 0;
@@ -57,6 +65,29 @@ export default function TransportControls() {
   const nextBoundary = () => {
     const stops = [...resolved.clips.map((c) => c.start), total].filter((s) => s > playhead + 0.05);
     seek(stops.length ? Math.min(...stops) : total);
+  };
+
+  const saveCoverFrame = async () => {
+    if (empty || capturing) return;
+    if (isPlaying) setPlaying(false);
+    const path = await save({
+      defaultPath: "cover.png",
+      filters: [
+        { name: "PNG image", extensions: ["png"] },
+        { name: "JPEG image", extensions: ["jpg", "jpeg"] },
+      ],
+    });
+    if (!path) return;
+    setCapturing(true);
+    try {
+      await ipc.captureFrame(project, playhead, path);
+      const name = path.split(/[\\/]/).pop() ?? path;
+      showToast("info", `Saved cover image: ${name}`);
+    } catch (e) {
+      showToast("error", String(e));
+    } finally {
+      setCapturing(false);
+    }
   };
 
   return (
@@ -106,7 +137,19 @@ export default function TransportControls() {
         </Btn>
       </div>
 
-      <div className="min-w-[140px] flex justify-end">
+      <div className="min-w-[140px] flex items-center justify-end gap-2">
+        <button
+          type="button"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-panelAlt/90 border border-edge
+                     text-[11px] font-medium text-slate-300 hover:text-cyan-200 hover:border-cyan-400/50
+                     disabled:opacity-30 disabled:pointer-events-none active:scale-95 transition-all"
+          onClick={() => void saveCoverFrame()}
+          disabled={empty || capturing}
+          title="Save current frame as cover image (PNG / JPG)"
+        >
+          <CameraIcon className="w-3.5 h-3.5 text-cyan-400" />
+          <span className="hidden xl:inline">{capturing ? "Saving…" : "Save cover"}</span>
+        </button>
         <span className="font-mono text-xs tabular-nums px-2.5 py-1 rounded-lg bg-[#070a12] border border-edge shadow-inner">
           <span className="text-cyan-300">{formatTimePrecise(playhead)}</span>
           <span className="text-slate-600"> / {formatTimePrecise(total)}</span>

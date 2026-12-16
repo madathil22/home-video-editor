@@ -4,8 +4,19 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import * as ipc from "@/lib/ipc";
 import { useEditor } from "@/state/projectStore";
-import { formatEta, formatTime } from "@/lib/format";
+import { formatBytes, formatEta, formatTime } from "@/lib/format";
+import {
+  buildDefaultOutputPath,
+  EXPORT_TARGETS,
+  extractDirectory,
+  formatEstimatedSize,
+  loadSavedExportPrefs,
+  matchExportTarget,
+  saveExportPrefs,
+  type ExportTargetPreset,
+} from "@/lib/exportPresets";
 import type {
+  DiskSpaceReport,
   ExportDoneEvent,
   ExportPlan,
   ExportPreset,
@@ -14,13 +25,18 @@ import type {
 } from "@/types/project";
 import {
   AlertCircleIcon,
+  AlertTriangleIcon,
   CheckCircleIcon,
   CrownIcon,
   ExternalLinkIcon,
+  FilmIcon,
   FolderIcon,
   GaugeIcon,
+  HardDriveIcon,
   RocketIcon,
+  ShareIcon,
   TerminalIcon,
+  TvIcon,
   XIcon,
   ZapIcon,
 } from "./Icons";
@@ -39,21 +55,35 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   const resolved = useEditor((s) => s.resolved);
   const caps = useEditor((s) => s.caps);
   const showToast = useEditor((s) => s.showToast);
+  const setNormalizeAudio = useEditor((s) => s.setNormalizeAudio);
+  const setBlurVerticalBackground = useEditor((s) => s.setBlurVerticalBackground);
 
-  const [settings, setSettings] = useState<ExportSettings>(() => ({
-    outputPath: "",
-    width: project.settings.width,
-    height: project.settings.height,
-    fps: project.settings.fps,
-    codec: "h264",
-    quality: 19,
-    bitrateMbps: 45,
-    audioBitrateKbps: 384,
-    useNvdec: false,
-    preset: "balanced",
-  }));
+  const savedPrefs = useMemo(() => loadSavedExportPrefs(), []);
+  const [lastOutputDir, setLastOutputDir] = useState<string | undefined>(
+    () => savedPrefs?.lastOutputDir
+  );
+
+  const [settings, setSettings] = useState<ExportSettings>(() => {
+    const savedCodec =
+      savedPrefs?.codec === "hevc" && caps && !caps.nvencHevc
+        ? "h264"
+        : (savedPrefs?.codec ?? "h264");
+    return {
+      outputPath: "",
+      width: savedPrefs?.width ?? project.settings.width,
+      height: savedPrefs?.height ?? project.settings.height,
+      fps: savedPrefs?.fps ?? project.settings.fps,
+      codec: savedCodec,
+      quality: 19,
+      bitrateMbps: savedPrefs?.bitrateMbps ?? 45,
+      audioBitrateKbps: 384,
+      useNvdec: savedPrefs?.useNvdec ?? false,
+      preset: savedPrefs?.preset ?? "balanced",
+    };
+  });
 
   const [plan, setPlan] = useState<ExportPlan | null>(null);
+  const [diskSpace, setDiskSpace] = useState<DiskSpaceReport | null>(null);
   const [showCommand, setShowCommand] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
   const [progress, setProgress] = useState<ExportProgressEvent | null>(null);
@@ -62,6 +92,29 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   const startedAt = useRef<number>(0);
 
   const patch = (p: Partial<ExportSettings>) => setSettings((s) => ({ ...s, ...p }));
+
+  // Persist user-selected export preferences so reopening picks up where they left off.
+  useEffect(() => {
+    saveExportPrefs({
+      preset: settings.preset,
+      width: settings.width,
+      height: settings.height,
+      fps: settings.fps,
+      codec: settings.codec,
+      bitrateMbps: settings.bitrateMbps,
+      useNvdec: settings.useNvdec,
+      lastOutputDir,
+    });
+  }, [
+    settings.preset,
+    settings.width,
+    settings.height,
+    settings.fps,
+    settings.codec,
+    settings.bitrateMbps,
+    settings.useNvdec,
+    lastOutputDir,
+  ]);
 
   useEffect(() => {
     const unlisten = [
@@ -105,18 +158,55 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
     };
   }, [project, settings]);
 
+  // Check free space on both the temp workdir drive and output drive before exporting.
+  useEffect(() => {
+    let cancelled = false;
+    if (resolved.totalDuration <= 0) {
+      setDiskSpace(null);
+      return;
+    }
+    ipc
+      .checkExportDiskSpace(
+        settings.outputPath,
+        resolved.totalDuration,
+        settings.bitrateMbps,
+        settings.audioBitrateKbps
+      )
+      .then((report) => {
+        if (!cancelled) setDiskSpace(report);
+      })
+      .catch(() => {
+        if (!cancelled) setDiskSpace(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    settings.outputPath,
+    settings.bitrateMbps,
+    settings.audioBitrateKbps,
+    resolved.totalDuration,
+  ]);
+
   const chooseOutput = async () => {
     const suggested = `${project.timeline.length ? "home-video" : "video"}.mp4`;
     const path = await save({
-      defaultPath: suggested,
+      defaultPath: buildDefaultOutputPath(lastOutputDir, suggested),
       filters: [{ name: "MP4 video", extensions: ["mp4"] }],
     });
-    if (path) patch({ outputPath: path });
+    if (path) {
+      const dir = extractDirectory(path);
+      if (dir) setLastOutputDir(dir);
+      patch({ outputPath: path });
+    }
   };
 
   const start = async () => {
     if (!settings.outputPath) {
       await chooseOutput();
+      return;
+    }
+    if (diskSpace?.overallSeverity === "critical") {
       return;
     }
     setError(null);
@@ -142,6 +232,8 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   const elapsed = phase === "running" ? (Date.now() - startedAt.current) / 1000 : 0;
   const pct = Math.round((progress?.fraction ?? 0) * 100);
 
+  const diskSpaceCritical = diskSpace?.overallSeverity === "critical";
+
   const blockers = useMemo(() => {
     const list: string[] = [];
     if (resolved.clips.length === 0) list.push("Add at least one clip to the timeline.");
@@ -156,6 +248,28 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   const isVideoToolbox = plan
     ? plan.encoder.includes("videotoolbox")
     : Boolean(!caps?.nvencH264 && caps?.videotoolboxH264);
+  const activeTargetId = matchExportTarget(settings);
+  const estimatedSize = formatEstimatedSize(
+    resolved.totalDuration,
+    settings.bitrateMbps,
+    settings.audioBitrateKbps
+  );
+
+  const applyTarget = (target: ExportTargetPreset) => {
+    patch({
+      width: target.width,
+      height: target.height,
+      bitrateMbps: target.bitrateMbps,
+      codec: target.codec,
+      preset: target.preset,
+    });
+  };
+
+  const targetIcon = (id: ExportTargetPreset["id"]) => {
+    if (id === "youtube-4k") return <TvIcon className="w-4 h-4 text-cyan-400" />;
+    if (id === "youtube-1080p") return <FilmIcon className="w-4 h-4 text-sky-400" />;
+    return <ShareIcon className="w-4 h-4 text-violet-400" />;
+  };
 
   const presetCards: {
     id: ExportPreset;
@@ -227,6 +341,50 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="px-5 py-4 space-y-4">
+          <div>
+            <div className="label">Quick export targets</div>
+            <div className="grid grid-cols-3 gap-2">
+              {EXPORT_TARGETS.map((target) => {
+                const active = activeTargetId === target.id;
+                const targetSize = formatEstimatedSize(
+                  resolved.totalDuration,
+                  target.bitrateMbps,
+                  settings.audioBitrateKbps
+                );
+                return (
+                  <button
+                    key={target.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => applyTarget(target)}
+                    title={target.description}
+                    className={`text-left p-2.5 rounded-xl border transition-all duration-150
+                                disabled:opacity-45 disabled:pointer-events-none ${
+                                  active
+                                    ? "border-cyan-400 bg-gradient-to-br from-cyan-500/15 to-violet-500/15 shadow-neon-cyan text-white"
+                                    : "border-edge bg-panelAlt/60 hover:border-slate-600 text-slate-300"
+                                }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      {targetIcon(target.id)}
+                      {resolved.totalDuration > 0 ? (
+                        <span className="text-[10px] font-mono text-cyan-300/90 tabular-nums">
+                          {targetSize}
+                        </span>
+                      ) : active ? (
+                        <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,1)]" />
+                      ) : null}
+                    </div>
+                    <div className="text-xs font-semibold leading-tight">{target.label}</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5 font-mono">
+                      {target.badge}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div>
             <div className="label">Save to</div>
             <div className="flex gap-2">
@@ -358,7 +516,21 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
-          <div className="rounded-xl bg-panelAlt/50 border border-edge/80 px-3 py-2.5">
+          <div className="rounded-xl bg-panelAlt/50 border border-edge/80 px-3 py-2.5 space-y-2.5">
+            <Toggle
+              checked={project.settings.normalizeAudio}
+              disabled={busy}
+              onChange={setNormalizeAudio}
+              label="Even out audio — balance quiet speech and loud wind/waterfalls"
+            />
+            <div className="h-px bg-edge/60" />
+            <Toggle
+              checked={Boolean(project.settings.blurVerticalBackground)}
+              disabled={busy}
+              onChange={(v) => setBlurVerticalBackground(v)}
+              label="Blurred background fill for vertical phone clips (replaces black bars)"
+            />
+            <div className="h-px bg-edge/60" />
             <Toggle
               checked={settings.useNvdec}
               disabled={busy}
@@ -374,6 +546,36 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
                 {formatTime(resolved.totalDuration)}
               </span>
             </div>
+            <div
+              className="flex justify-between items-center text-slate-400"
+              title={`Estimated from ${settings.bitrateMbps} Mb/s video + ${settings.audioBitrateKbps} kb/s audio`}
+            >
+              <span>Estimated output size</span>
+              <span className="font-mono text-cyan-300 font-medium tabular-nums">
+                {estimatedSize}
+              </span>
+            </div>
+            {diskSpace && (
+              <div className="flex justify-between items-center text-slate-400">
+                <span className="inline-flex items-center gap-1">
+                  <HardDriveIcon className="w-3 h-3 text-slate-500" />
+                  <span>Temp scratch needed</span>
+                </span>
+                <span className="font-mono text-slate-200 tabular-nums">
+                  ~{formatBytes(diskSpace.estimatedTempBytes)}
+                </span>
+              </div>
+            )}
+            {diskSpace && (
+              <div className="flex justify-between items-center text-slate-400">
+                <span>Available space</span>
+                <span className="font-mono text-slate-300 tabular-nums">
+                  {diskSpace.sameDrive || !diskSpace.outputDrive
+                    ? `${diskSpace.tempDrive.label} ${formatBytes(diskSpace.tempDrive.availableBytes)} free`
+                    : `Temp ${diskSpace.tempDrive.label} ${formatBytes(diskSpace.tempDrive.availableBytes)} · Save ${diskSpace.outputDrive.label} ${formatBytes(diskSpace.outputDrive.availableBytes)}`}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between items-center text-slate-400">
               <span>Encoder</span>
               {plan ? (
@@ -465,6 +667,31 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
             </div>
           )}
 
+          {phase === "idle" && diskSpace?.message && diskSpace.overallSeverity !== "ok" && (
+            <div
+              role="alert"
+              className={`rounded-xl px-3.5 py-2.5 text-xs flex items-start gap-2.5 border ${
+                diskSpace.overallSeverity === "critical"
+                  ? "bg-rose-500/10 border-rose-500/45 text-rose-200"
+                  : "bg-amber-500/10 border-amber-400/40 text-amber-200"
+              }`}
+            >
+              {diskSpace.overallSeverity === "critical" ? (
+                <AlertCircleIcon className="w-4 h-4 text-rose-400 mt-0.5 shrink-0" />
+              ) : (
+                <AlertTriangleIcon className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
+              )}
+              <div className="space-y-0.5 leading-relaxed">
+                <div className="font-semibold">
+                  {diskSpace.overallSeverity === "critical"
+                    ? "Insufficient disk space"
+                    : "Low disk space warning"}
+                </div>
+                <div className="text-[11px] opacity-90">{diskSpace.message}</div>
+              </div>
+            </div>
+          )}
+
           {phase === "idle" && blockers.length > 0 && (
             <ul className="text-[11px] text-amber-300/90 space-y-1">
               {blockers.map((b) => (
@@ -494,7 +721,7 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
               <button
                 className="btn-primary text-xs"
                 onClick={() => void start()}
-                disabled={resolved.clips.length === 0}
+                disabled={resolved.clips.length === 0 || (Boolean(settings.outputPath) && diskSpaceCritical)}
               >
                 <RocketIcon className="w-3.5 h-3.5" />
                 <span>{phase === "done" ? "Export again" : "Start export"}</span>

@@ -104,6 +104,12 @@ export default function MusicInspector() {
         label="Loop to fill the timeline"
       />
 
+      <Toggle
+        checked={music.duckMusic}
+        onChange={(v) => updateMusic({ duckMusic: v })}
+        label="Duck under clip audio"
+      />
+
       {short && (
         <p className="rounded-lg bg-amber-500/10 border border-amber-400/30 px-2.5 py-1.5 text-[11px] text-amber-300 leading-snug">
           The track runs out {formatTime(total - available)} before the video ends. Turn on looping

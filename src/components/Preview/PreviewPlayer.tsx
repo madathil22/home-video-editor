@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEditor } from "@/state/projectStore";
+import {
+  kenBurnsScaleAt,
+  normalizeSlideTheme,
+  shouldBlurVertical,
+  slideOpacityAt,
+} from "@/lib/visual";
+import { SLIDE_THEMES, type ClipRotation, type SlideConfig } from "@/types/project";
 import { FilmIcon } from "../Icons";
 import TransportControls from "./TransportControls";
 
@@ -9,14 +16,64 @@ const DRIFT_TOLERANCE = 0.25;
 /** Start loading the following clip this many seconds before it is needed. */
 const PRELOAD_LEAD = 3;
 
-interface Slot {
+interface VideoSlot {
   clipIndex: number;
   opacity: number;
   /** Source time to show, in the media's own timebase. */
   mediaTime: number;
   src: string;
   muted: boolean;
+  hasAudio: boolean;
+  volume: number;
+  rotation: ClipRotation;
+  speed: number;
+  blurBg: boolean;
 }
+
+/**
+ * Rotate a video element and, for 90°/270° turns, scale it so the rotated frame
+ * still fits inside the stage instead of clipping at the top and bottom.
+ */
+function applyVideoRotation(el: HTMLVideoElement, rotation: ClipRotation) {
+  if (rotation === 0) {
+    el.style.transform = "";
+    return;
+  }
+  if (rotation === 90 || rotation === 270) {
+    const cw = el.clientWidth;
+    const ch = el.clientHeight;
+    const vw = el.videoWidth;
+    const vh = el.videoHeight;
+    if (cw > 0 && ch > 0 && vw > 0 && vh > 0) {
+      const contain = Math.min(cw / vw, ch / vh);
+      const dw = vw * contain;
+      const dh = vh * contain;
+      const fit = Math.min(cw / dh, ch / dw);
+      el.style.transform = `rotate(${rotation}deg) scale(${fit.toFixed(4)})`;
+      return;
+    }
+  }
+  el.style.transform = `rotate(${rotation}deg)`;
+}
+
+type OverlayLayer =
+  | {
+      kind: "slide";
+      clipId: string;
+      clipIndex: number;
+      opacity: number;
+      slide: SlideConfig;
+    }
+  | {
+      kind: "image";
+      clipId: string;
+      clipIndex: number;
+      opacity: number;
+      src: string;
+      scale: number;
+      blurBg: boolean;
+      rotation: ClipRotation;
+    };
 
 export default function PreviewPlayer() {
   const project = useEditor((s) => s.project);
@@ -28,8 +85,11 @@ export default function PreviewPlayer() {
 
   const videoA = useRef<HTMLVideoElement>(null);
   const videoB = useRef<HTMLVideoElement>(null);
+  const bgVideoA = useRef<HTMLVideoElement>(null);
+  const bgVideoB = useRef<HTMLVideoElement>(null);
   const musicRef = useRef<HTMLAudioElement>(null);
   const loadedSrc = useRef<[string, string]>(["", ""]);
+  const loadedBgSrc = useRef<[string, string]>(["", ""]);
 
   const mediaById = useMemo(
     () => Object.fromEntries(project.media.map((m) => [m.id, m])),
@@ -47,18 +107,34 @@ export default function PreviewPlayer() {
     [mediaById]
   );
 
+  const isClipActiveAt = useCallback(
+    (t: number, start: number, end: number, index: number) => {
+      if (t >= start && t < end) return true;
+      // Keep the final clip visible when parked exactly at the end of the timeline.
+      return (
+        resolved.totalDuration > 0 &&
+        index === resolved.clips.length - 1 &&
+        Math.abs(t - resolved.totalDuration) < 1e-4 &&
+        end >= resolved.totalDuration - 1e-4
+      );
+    },
+    [resolved.clips.length, resolved.totalDuration]
+  );
+
   /**
    * Work out what each of the two video elements should be showing right now.
    * Clips alternate between the elements by index parity, so a hard cut is a
    * handoff to an element that already has the right file loaded.
    */
-  const planSlots = useCallback(
-    (t: number): Slot[] => {
-      const slots: Slot[] = [];
+  const planVideoSlots = useCallback(
+    (t: number): VideoSlot[] => {
+      const slots: VideoSlot[] = [];
       resolved.clips.forEach((layout, i) => {
-        if (t < layout.start || t >= layout.end) return;
+        if (!isClipActiveAt(t, layout.start, layout.end, i)) return;
         const clip = project.timeline[i];
-        if (!clip) return;
+        if (!clip || clip.slide) return;
+        const media = mediaById[clip.mediaId];
+        if (!media || media.kind === "image") return;
         const src = sourceFor(clip.mediaId);
         if (!src) return;
 
@@ -70,88 +146,83 @@ export default function PreviewPlayer() {
           if (p < 1) opacity = Math.max(0, Math.min(1, p));
         }
 
+        const speed = clip.speed || 1;
+        const rotation = clip.rotation ?? 0;
+        const localTime = Math.max(0, Math.min(layout.duration, t - layout.start));
         slots.push({
           clipIndex: i,
           opacity,
-          mediaTime: clip.inPoint + (t - layout.start),
+          mediaTime: clip.inPoint + localTime * speed,
           src,
           muted: clip.muted,
+          hasAudio: Boolean(media.hasAudio),
+          volume: clip.volume ?? 1,
+          rotation,
+          speed,
+          blurBg: shouldBlurVertical(media, project.settings, rotation),
         });
       });
       return slots;
     },
-    [resolved, project.timeline, sourceFor]
+    [resolved, project.timeline, project.settings, mediaById, sourceFor, isClipActiveAt]
   );
 
-  const sync = useCallback(
-    (t: number, playing: boolean) => {
-      const els = [videoA.current, videoB.current];
-      const slots = planSlots(t);
+  /** Active non-video visual layers (slides and still photos) at the playhead. */
+  const overlayLayers = useMemo<OverlayLayer[]>(() => {
+    const layers: OverlayLayer[] = [];
+    resolved.clips.forEach((layout, i) => {
+      if (!isClipActiveAt(playhead, layout.start, layout.end, i)) return;
+      const clip = project.timeline[i];
+      if (!clip) return;
 
-      const used = new Set<number>();
-      for (const slot of slots) {
-        const slotIdx = slot.clipIndex % 2;
-        const el = els[slotIdx];
-        if (!el) continue;
-        used.add(slotIdx);
-
-        if (loadedSrc.current[slotIdx] !== slot.src) {
-          loadedSrc.current[slotIdx] = slot.src;
-          el.src = slot.src;
-        }
-
-        el.style.opacity = String(slot.opacity);
-        el.muted = slot.muted;
-        el.volume = slot.opacity;
-
-        if (playing) {
-          if (Math.abs(el.currentTime - slot.mediaTime) > DRIFT_TOLERANCE) {
-            el.currentTime = slot.mediaTime;
-          }
-          if (el.paused) void el.play().catch(() => {});
-        } else {
-          if (!el.paused) el.pause();
-          if (Math.abs(el.currentTime - slot.mediaTime) > 0.02) {
-            el.currentTime = slot.mediaTime;
-          }
-        }
+      const boundary = resolved.boundaries[i - 1];
+      let transOpacity = 1;
+      if (boundary?.transition) {
+        const p = (playhead - layout.start) / boundary.transition.duration;
+        if (p < 1) transOpacity = Math.max(0, Math.min(1, p));
       }
 
-      // Whichever element is idle gets the next clip queued up, so a cut does
-      // not stall on a fresh network/disk load.
-      const nextIndex = resolved.clips.findIndex((c) => c.start > t);
-      if (nextIndex >= 0 && resolved.clips[nextIndex].start - t < PRELOAD_LEAD) {
-        const slotIdx = nextIndex % 2;
-        if (!used.has(slotIdx)) {
-          const clip = project.timeline[nextIndex];
-          const src = clip ? sourceFor(clip.mediaId) : null;
-          const el = els[slotIdx];
-          if (el && src) {
-            if (loadedSrc.current[slotIdx] !== src) {
-              loadedSrc.current[slotIdx] = src;
-              el.src = src;
-              el.currentTime = clip.inPoint;
-            }
-            el.style.opacity = "0";
-            if (!el.paused) el.pause();
-          }
-        }
+      const localTime = Math.max(0, Math.min(layout.duration, playhead - layout.start));
+
+      if (clip.slide) {
+        const fadeOpacity = slideOpacityAt(
+          localTime,
+          layout.duration,
+          clip.slide.fadeIn,
+          clip.slide.fadeOut
+        );
+        layers.push({
+          kind: "slide",
+          clipId: clip.id,
+          clipIndex: i,
+          opacity: transOpacity * fadeOpacity,
+          slide: clip.slide,
+        });
+        return;
       }
 
-      for (let i = 0; i < els.length; i++) {
-        const el = els[i];
-        if (!el || used.has(i)) continue;
-        el.style.opacity = "0";
-        if (!el.paused) el.pause();
-      }
+      const media = mediaById[clip.mediaId];
+      if (!media || media.kind !== "image") return;
+      const src = sourceFor(clip.mediaId);
+      if (!src) return;
 
-      syncMusic(t, playing);
-    },
-    [planSlots, resolved.clips, project.timeline, sourceFor]
-  );
+      const rotation = clip.rotation ?? 0;
+      layers.push({
+        kind: "image",
+        clipId: clip.id,
+        clipIndex: i,
+        opacity: transOpacity,
+        src,
+        scale: kenBurnsScaleAt(localTime, layout.duration, Boolean(clip.kenBurns)),
+        blurBg: shouldBlurVertical(media, project.settings, rotation),
+        rotation,
+      });
+    });
+    return layers;
+  }, [playhead, resolved, project.timeline, project.settings, mediaById, sourceFor, isClipActiveAt]);
 
   const syncMusic = useCallback(
-    (t: number, playing: boolean) => {
+    (t: number, playing: boolean, slots: VideoSlot[]) => {
       const el = musicRef.current;
       const music = project.music;
       if (!el) return;
@@ -164,7 +235,9 @@ export default function PreviewPlayer() {
       const fadeIn = music.fadeIn > 0 ? Math.min(1, t / music.fadeIn) : 1;
       const remaining = total - t;
       const fadeOut = music.fadeOut > 0 ? Math.min(1, Math.max(0, remaining / music.fadeOut)) : 1;
-      el.volume = Math.max(0, Math.min(1, music.volume * fadeIn * fadeOut));
+      const hasActiveClipAudio = slots.some((s) => !s.muted && s.hasAudio && s.volume > 0);
+      const duckGain = music.duckMusic && hasActiveClipAudio ? 0.35 : 1;
+      el.volume = Math.max(0, Math.min(1, music.volume * fadeIn * fadeOut * duckGain));
 
       const want = music.startOffset + t;
       const source = music.loopToFit ? want % Math.max(0.1, music.duration) : want;
@@ -185,9 +258,130 @@ export default function PreviewPlayer() {
     [project.music, resolved.totalDuration]
   );
 
+  const sync = useCallback(
+    (t: number, playing: boolean) => {
+      const els = [videoA.current, videoB.current];
+      const bgEls = [bgVideoA.current, bgVideoB.current];
+      const slots = planVideoSlots(t);
+
+      const used = new Set<number>();
+      const usedBg = new Set<number>();
+
+      for (const slot of slots) {
+        const slotIdx = slot.clipIndex % 2;
+        const el = els[slotIdx];
+        if (!el) continue;
+        used.add(slotIdx);
+
+        if (loadedSrc.current[slotIdx] !== slot.src) {
+          loadedSrc.current[slotIdx] = slot.src;
+          el.src = slot.src;
+        }
+
+        el.style.opacity = String(slot.opacity);
+        el.style.zIndex = String(10 + slot.clipIndex * 2 + 1);
+        applyVideoRotation(el, slot.rotation);
+        el.muted = slot.muted || slot.volume <= 0;
+        el.volume = Math.max(0, Math.min(1, slot.opacity * slot.volume));
+        if (el.playbackRate !== slot.speed) {
+          el.playbackRate = slot.speed;
+        }
+
+        const driftTol = DRIFT_TOLERANCE * Math.max(1, slot.speed);
+        const pausedTol = 0.02 * Math.max(1, slot.speed);
+
+        if (playing) {
+          if (Math.abs(el.currentTime - slot.mediaTime) > driftTol) {
+            el.currentTime = slot.mediaTime;
+          }
+          if (el.paused) void el.play().catch(() => {});
+        } else {
+          if (!el.paused) el.pause();
+          if (Math.abs(el.currentTime - slot.mediaTime) > pausedTol) {
+            el.currentTime = slot.mediaTime;
+          }
+        }
+
+        const bgEl = bgEls[slotIdx];
+        if (bgEl && slot.blurBg) {
+          usedBg.add(slotIdx);
+          if (loadedBgSrc.current[slotIdx] !== slot.src) {
+            loadedBgSrc.current[slotIdx] = slot.src;
+            bgEl.src = slot.src;
+          }
+          bgEl.style.opacity = String(slot.opacity);
+          bgEl.style.zIndex = String(10 + slot.clipIndex * 2);
+          bgEl.style.transform = slot.rotation ? `rotate(${slot.rotation}deg) scale(1.12)` : "";
+          bgEl.muted = true;
+          if (bgEl.playbackRate !== slot.speed) {
+            bgEl.playbackRate = slot.speed;
+          }
+
+          if (playing) {
+            if (Math.abs(bgEl.currentTime - slot.mediaTime) > driftTol) {
+              bgEl.currentTime = slot.mediaTime;
+            }
+            if (bgEl.paused) void bgEl.play().catch(() => {});
+          } else {
+            if (!bgEl.paused) bgEl.pause();
+            if (Math.abs(bgEl.currentTime - slot.mediaTime) > pausedTol) {
+              bgEl.currentTime = slot.mediaTime;
+            }
+          }
+        }
+      }
+
+      // Whichever element is idle gets the next video clip queued up, so a cut
+      // does not stall on a fresh disk load.
+      const nextIndex = resolved.clips.findIndex((c, idx) => {
+        if (c.start <= t) return false;
+        const clip = project.timeline[idx];
+        if (!clip || clip.slide) return false;
+        const m = mediaById[clip.mediaId];
+        return Boolean(m && m.kind !== "image");
+      });
+      if (nextIndex >= 0 && resolved.clips[nextIndex].start - t < PRELOAD_LEAD) {
+        const slotIdx = nextIndex % 2;
+        if (!used.has(slotIdx)) {
+          const clip = project.timeline[nextIndex];
+          const src = clip ? sourceFor(clip.mediaId) : null;
+          const el = els[slotIdx];
+          if (el && src) {
+            if (loadedSrc.current[slotIdx] !== src) {
+              loadedSrc.current[slotIdx] = src;
+              el.src = src;
+              el.currentTime = clip.inPoint;
+            }
+            el.style.opacity = "0";
+            applyVideoRotation(el, clip.rotation ?? 0);
+            if (!el.paused) el.pause();
+          }
+        }
+      }
+
+      for (let i = 0; i < els.length; i++) {
+        const el = els[i];
+        if (el && !used.has(i)) {
+          el.style.opacity = "0";
+          el.style.transform = "";
+          if (!el.paused) el.pause();
+        }
+        const bgEl = bgEls[i];
+        if (bgEl && !usedBg.has(i)) {
+          bgEl.style.opacity = "0";
+          bgEl.style.transform = "";
+          if (!bgEl.paused) bgEl.pause();
+        }
+      }
+
+      syncMusic(t, playing, slots);
+    },
+    [planVideoSlots, resolved.clips, project.timeline, mediaById, sourceFor, syncMusic]
+  );
+
   // Playback clock. Driving the timeline from our own clock rather than from a
-  // video element keeps the two elements, the music, and the playhead agreeing
-  // through transitions where two clips are on screen at once.
+  // video element keeps the video elements, photos, slides, music, and
+  // playhead agreeing through transitions where two clips are on screen at once.
   useEffect(() => {
     if (!isPlaying) return;
     let raf = 0;
@@ -222,18 +416,38 @@ export default function PreviewPlayer() {
   return (
     <div className="flex flex-col h-full min-h-0 bg-canvas/75 relative">
       <div className="flex-1 min-h-0 p-3.5 relative">
-        {/* The stage fills the pane and the videos letterbox inside it. Sizing a
-            box by aspect-ratio instead would overflow, because a percentage
-            max-height has nothing definite to resolve against here. */}
+        {/* The stage fills the pane and clips letterbox/fill inside it. */}
         <div className="relative w-full h-full rounded-xl bg-black border border-white/10
                         shadow-[0_20px_50px_-12px_rgba(0,0,0,0.95),0_0_40px_-15px_rgba(34,211,238,0.2)]
                         overflow-hidden">
+          {/* Blurred backdrop videos for vertical/narrow video clips */}
+          <video
+            ref={bgVideoA}
+            className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl brightness-75 transition-none pointer-events-none"
+            style={{ opacity: 0 }}
+            preload="auto"
+            playsInline
+            muted
+          />
+          <video
+            ref={bgVideoB}
+            className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl brightness-75 transition-none pointer-events-none"
+            style={{ opacity: 0 }}
+            preload="auto"
+            playsInline
+            muted
+          />
+
+          {/* Sharp foreground videos */}
           <video
             ref={videoA}
             className="absolute inset-0 w-full h-full object-contain transition-none"
             style={{ opacity: 0 }}
             preload="auto"
             playsInline
+            onLoadedMetadata={() =>
+              sync(useEditor.getState().playhead, useEditor.getState().isPlaying)
+            }
           />
           <video
             ref={videoB}
@@ -241,10 +455,79 @@ export default function PreviewPlayer() {
             style={{ opacity: 0 }}
             preload="auto"
             playsInline
+            onLoadedMetadata={() =>
+              sync(useEditor.getState().playhead, useEditor.getState().isPlaying)
+            }
           />
 
+          {/* Photo & Slide layers */}
+          {overlayLayers.map((layer) => {
+            if (layer.kind === "slide") {
+              const theme = SLIDE_THEMES[normalizeSlideTheme(layer.slide.theme)];
+              return (
+                <div
+                  key={layer.clipId}
+                  className="absolute inset-0 flex flex-col items-center justify-center text-center px-12 select-none pointer-events-none"
+                  style={{
+                    zIndex: 10 + layer.clipIndex * 2 + 1,
+                    opacity: layer.opacity,
+                    background: theme.gradientCss,
+                  }}
+                >
+                  {layer.slide.title.trim() && (
+                    <div
+                      className="text-3xl md:text-4xl font-bold tracking-tight whitespace-pre-line leading-tight max-w-3xl"
+                      style={{ color: theme.titleHex }}
+                    >
+                      {layer.slide.title}
+                    </div>
+                  )}
+                  <div
+                    className="w-20 h-1 rounded-full my-4 opacity-85"
+                    style={{ backgroundColor: theme.accentHex }}
+                  />
+                  {layer.slide.subtitle.trim() && (
+                    <div
+                      className="text-base md:text-lg font-medium whitespace-pre-line leading-relaxed max-w-2xl opacity-90"
+                      style={{ color: theme.subtitleHex }}
+                    >
+                      {layer.slide.subtitle}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            const rot = layer.rotation ? `rotate(${layer.rotation}deg) ` : "";
+            return (
+              <div
+                key={layer.clipId}
+                className="absolute inset-0 overflow-hidden bg-black pointer-events-none"
+                style={{
+                  zIndex: 10 + layer.clipIndex * 2 + 1,
+                  opacity: layer.opacity,
+                }}
+              >
+                {layer.blurBg && (
+                  <img
+                    src={layer.src}
+                    alt=""
+                    className="absolute inset-0 w-full h-full object-cover blur-2xl brightness-75"
+                    style={{ transform: `${rot}scale(${(layer.scale * 1.12).toFixed(4)})` }}
+                  />
+                )}
+                <img
+                  src={layer.src}
+                  alt=""
+                  className="absolute inset-0 w-full h-full object-contain"
+                  style={{ transform: `${rot}scale(${layer.scale.toFixed(4)})` }}
+                />
+              </div>
+            );
+          })}
+
           {resolved.clips.length > 0 && (
-            <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2
+            <div className="pointer-events-none absolute top-3 left-3 z-[200] flex items-center gap-2
                             px-2.5 py-1 rounded-full bg-panel/75 backdrop-blur-md border border-white/10
                             text-[10px] font-mono text-slate-300">
               <span
@@ -257,6 +540,9 @@ export default function PreviewPlayer() {
               <span>
                 {project.settings.width}×{project.settings.height} · {project.settings.fps}fps
               </span>
+              {project.settings.blurVerticalBackground && (
+                <span className="text-cyan-300">· Blur Fill</span>
+              )}
             </div>
           )}
 
@@ -269,7 +555,7 @@ export default function PreviewPlayer() {
                 </div>
                 <div className="text-sm font-medium text-slate-200">Your stage is ready</div>
                 <div className="text-xs text-slate-500">
-                  Drag clips from the Media Bin or drop files onto the window
+                  Drag clips or photos from the Media Bin, or add a Title Slide to get started
                 </div>
               </div>
             </div>

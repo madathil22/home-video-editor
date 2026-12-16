@@ -2,31 +2,44 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { readDir } from "@tauri-apps/plugin-fs";
 import * as ipc from "@/lib/ipc";
 import { useEditor } from "@/state/projectStore";
-import { AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, type MediaItem } from "@/types/project";
+import {
+  AUDIO_EXTENSIONS,
+  IMAGE_EXTENSIONS,
+  VIDEO_EXTENSIONS,
+  type MediaItem,
+} from "@/types/project";
 
-const isVideo = (name: string) =>
-  VIDEO_EXTENSIONS.includes(name.split(".").pop()?.toLowerCase() ?? "");
+const extensionOf = (name: string) => name.split(".").pop()?.toLowerCase() ?? "";
 
-export const isAudioFile = (name: string) =>
-  AUDIO_EXTENSIONS.includes(name.split(".").pop()?.toLowerCase() ?? "");
+export const isVideoFile = (name: string) => VIDEO_EXTENSIONS.includes(extensionOf(name));
+
+export const isImageFile = (name: string) => IMAGE_EXTENSIONS.includes(extensionOf(name));
+
+export const isMediaFile = (name: string) => isVideoFile(name) || isImageFile(name);
+
+export const isAudioFile = (name: string) => AUDIO_EXTENSIONS.includes(extensionOf(name));
 
 export async function pickVideoFiles(): Promise<string[]> {
   const selected = await open({
     multiple: true,
-    filters: [{ name: "Video", extensions: VIDEO_EXTENSIONS }],
+    filters: [
+      { name: "Videos & Photos", extensions: [...VIDEO_EXTENSIONS, ...IMAGE_EXTENSIONS] },
+      { name: "Video", extensions: VIDEO_EXTENSIONS },
+      { name: "Photos", extensions: IMAGE_EXTENSIONS },
+    ],
   });
   if (!selected) return [];
   return Array.isArray(selected) ? selected : [selected];
 }
 
-/** Pick a folder and return every video file directly inside it. */
+/** Pick a folder and return every supported video or photo directly inside it. */
 export async function pickVideoFolder(): Promise<string[]> {
   const dir = await open({ directory: true, multiple: false });
   if (!dir || Array.isArray(dir)) return [];
   const entries = await readDir(dir);
   const sep = dir.endsWith("\\") || dir.endsWith("/") ? "" : "\\";
   return entries
-    .filter((e) => e.isFile && isVideo(e.name))
+    .filter((e) => e.isFile && isMediaFile(e.name))
     .map((e) => `${dir}${sep}${e.name}`);
 }
 
@@ -44,21 +57,23 @@ export async function pickAudioFile(): Promise<string | null> {
  */
 export async function importPaths(paths: string[]): Promise<void> {
   const store = useEditor.getState();
-  const videoPaths = paths.filter((p) => isVideo(p));
-  if (videoPaths.length === 0) {
-    if (paths.length > 0) store.showToast("error", "No supported video files in that selection.");
+  const mediaPaths = paths.filter((p) => isMediaFile(p));
+  if (mediaPaths.length === 0) {
+    if (paths.length > 0) {
+      store.showToast("error", "No supported video or photo files in that selection.");
+    }
     return;
   }
 
-  store.setBusy(`Reading ${videoPaths.length} file${videoPaths.length === 1 ? "" : "s"}…`);
+  store.setBusy(`Reading ${mediaPaths.length} file${mediaPaths.length === 1 ? "" : "s"}…`);
 
   const good: MediaItem[] = [];
   const bad: string[] = [];
 
-  const results = await Promise.allSettled(videoPaths.map((p) => ipc.probeMedia(p)));
+  const results = await Promise.allSettled(mediaPaths.map((p) => ipc.probeMedia(p)));
   results.forEach((r, i) => {
     if (r.status === "fulfilled") good.push(r.value);
-    else bad.push(videoPaths[i].split(/[\\/]/).pop() ?? videoPaths[i]);
+    else bad.push(mediaPaths[i].split(/[\\/]/).pop() ?? mediaPaths[i]);
   });
 
   store.setBusy(null);

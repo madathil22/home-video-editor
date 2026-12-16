@@ -28,9 +28,15 @@ use anyhow::{anyhow, Result};
 
 use super::caps::Capabilities;
 use super::filtergraph::{
-    fmt, music_filter_chain, video_encoder_args, BuiltCommand, ExportSettings, SAMPLE_RATE,
+    clip_audio_effects, fmt, mix_music_filters, music_filter_chain, rotation_filter,
+    video_encoder_args, video_speed_suffix, BuiltCommand, ExportSettings, LOUDNORM_FILTER,
+    SAMPLE_RATE,
 };
-use crate::project::{Project, ResolvedTimeline};
+use super::visual::{
+    image_video_chain_rotated, should_blur_background_rotated, slide_lavfi_spec,
+    slide_video_chain, video_clip_chain_fx,
+};
+use crate::project::{Clip, Project, ResolvedTimeline, SlideConfig};
 
 /// Bodies shorter than this are dropped rather than encoded; a segment of a
 /// frame or two contributes nothing and risks a zero-length file.
@@ -104,6 +110,7 @@ pub fn plan_segments(project: &Project, resolved: &ResolvedTimeline) -> Result<V
 
     for i in 0..n {
         let clip = &project.timeline[i];
+        let speed = clip.effective_speed();
         let head = if i > 0 { overlap_at(i - 1) } else { 0.0 };
         let tail = overlap_at(i);
 
@@ -112,7 +119,7 @@ pub fn plan_segments(project: &Project, resolved: &ResolvedTimeline) -> Result<V
             segments.push(Segment {
                 kind: SegmentKind::Body {
                     clip_index: i,
-                    src_start: clip.in_point + head,
+                    src_start: clip.in_point + head * speed,
                 },
                 duration: body_len,
             });
@@ -129,7 +136,7 @@ pub fn plan_segments(project: &Project, resolved: &ResolvedTimeline) -> Result<V
                     kind: SegmentKind::Transition {
                         boundary_index: i,
                         kind: t.kind.clone(),
-                        a_src_start: clip.out_point - t.duration,
+                        a_src_start: clip.out_point - t.duration * speed,
                         b_src_start: next.in_point,
                     },
                     duration: t.duration,
@@ -260,10 +267,6 @@ pub fn chunk_args(
         .skip(chunk.first_clip)
     {
         let is_extra = c > chunk.last_clip;
-        let media = project
-            .media_for(&clip.media_id)
-            .ok_or_else(|| anyhow!("Clip references media that is no longer in the project."))?;
-
         let clip_len = clip.duration();
         let head = if c > 0 { overlap_at(c - 1) } else { 0.0 };
         let tail = if !is_extra && c + 1 < n {
@@ -300,14 +303,86 @@ pub fn chunk_args(
             head
         };
 
-        let src_start = clip.in_point + earliest;
-        let src_len = latest - earliest;
+        let speed = clip.effective_speed();
+        let timeline_len = latest - earliest;
+        let src_start = clip.in_point + earliest * speed;
+        let src_len = timeline_len * speed;
+        let tag = format!("c{c}");
 
-        let v_src = cmd.source(&media.path, src_start, src_len, settings.use_nvdec);
-        let (a_src, is_silence) = if media.has_audio && !clip.muted {
-            (v_src, false)
+        let (v_base, a_src, is_silence) = if let Some(slide) = clip.slide.as_ref() {
+            let v_src = cmd.slide_source(slide, settings.width, settings.height, settings.fps);
+            let mut chain = slide_video_chain(
+                v_src,
+                slide,
+                clip_len,
+                settings.width,
+                settings.height,
+                settings.fps,
+            );
+            if earliest > 1e-6 || (clip_len - latest) > 1e-6 {
+                chain.push_str(&format!(
+                    ",trim=start={}:end={},setpts=PTS-STARTPTS",
+                    fmt(earliest),
+                    fmt(latest),
+                ));
+            }
+            (chain, cmd.silence(), true)
         } else {
-            (cmd.silence(), true)
+            let media = project.media_for(&clip.media_id).ok_or_else(|| {
+                anyhow!("Clip references media that is no longer in the project.")
+            })?;
+            let rotation = clip.effective_rotation();
+            let rot_v = rotation_filter(rotation)
+                .map(|r| format!(",{r}"))
+                .unwrap_or_default();
+            let blur = should_blur_background_rotated(
+                media,
+                rotation,
+                settings.width,
+                settings.height,
+                project.settings.blur_vertical_background,
+            );
+
+            if media.is_image() {
+                let v_src = cmd.image_source(&media.path, clip_len, settings.fps);
+                let mut chain = image_video_chain_rotated(
+                    v_src,
+                    clip_len,
+                    settings.width,
+                    settings.height,
+                    settings.fps,
+                    clip.ken_burns,
+                    blur,
+                    &tag,
+                    &rot_v,
+                );
+                if earliest > 1e-6 || (clip_len - latest) > 1e-6 {
+                    chain.push_str(&format!(
+                        ",trim=start={}:end={},setpts=PTS-STARTPTS",
+                        fmt(earliest),
+                        fmt(latest),
+                    ));
+                }
+                (chain, cmd.silence(), true)
+            } else {
+                let v_src = cmd.source(&media.path, src_start, src_len, settings.use_nvdec);
+                let (a_src, is_silence) = if media.has_audio && !clip.muted {
+                    (v_src, false)
+                } else {
+                    (cmd.silence(), true)
+                };
+                let chain = video_clip_chain_fx(
+                    v_src,
+                    settings.width,
+                    settings.height,
+                    settings.fps,
+                    blur,
+                    &tag,
+                    &video_speed_suffix(clip),
+                    &rot_v,
+                );
+                (chain, a_src, is_silence)
+            }
         };
 
         let mut parts: Vec<(&'static str, f64, f64, &'static str)> = Vec::new();
@@ -323,13 +398,6 @@ pub fn chunk_args(
             parts.push(("t", s, clip_len - earliest, "yuv444p"));
         }
 
-        let v_base = format!(
-            "[{v_src}:v:0]fps={},scale={w}:{h}:force_original_aspect_ratio=decrease,\
-pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS,settb=AVTB",
-            fmt(settings.fps),
-            w = settings.width,
-            h = settings.height,
-        );
         if parts.len() == 1 {
             let (tag, start, end, v_fmt) = parts[0];
             cmd.graph.push(format!(
@@ -359,13 +427,14 @@ pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS,settb=AVTB",
             format!(
                 "[{a_src}:a:0]aformat=sample_fmts=fltp:sample_rates={SAMPLE_RATE}:channel_layouts=stereo,\
 atrim=start=0:end={},asetpts=PTS-STARTPTS",
-                fmt(src_len),
+                fmt(timeline_len),
             )
         } else {
+            let a_fx = clip_audio_effects(clip);
             format!(
                 "[{a_src}:a:0]aformat=sample_fmts=fltp:sample_rates={SAMPLE_RATE}:channel_layouts=stereo,\
-asetpts=PTS-STARTPTS,apad,atrim=start=0:end={},asetpts=PTS-STARTPTS",
-                fmt(src_len),
+asetpts=PTS-STARTPTS{a_fx},apad,atrim=start=0:end={},asetpts=PTS-STARTPTS",
+                fmt(timeline_len),
             )
         };
         if parts.len() == 1 {
@@ -472,33 +541,10 @@ asetpts=PTS-STARTPTS,apad,atrim=start=0:end={},asetpts=PTS-STARTPTS",
     })
 }
 
-/// The normalisation chain that makes any source conform to the project format.
-///
-/// `xfade` hard-errors on mismatched size, SAR, timebase or frame rate and
-/// rejects 4:2:0 outright, so transition segments work in yuv444p and convert
-/// back afterwards.
-fn normalise(
-    input: usize,
-    label: &str,
-    len: f64,
-    settings: &ExportSettings,
-    format: &str,
-) -> String {
-    format!(
-        "[{input}:v:0]fps={},scale={w}:{h}:force_original_aspect_ratio=decrease,\
-pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS,\
-trim=start=0:end={},setpts=PTS-STARTPTS,format={format},settb=AVTB[{label}]",
-        fmt(settings.fps),
-        fmt(len),
-        w = settings.width,
-        h = settings.height,
-    )
-}
-
-fn normalise_audio(input: usize, label: &str, len: f64) -> String {
+fn normalise_audio(input: usize, label: &str, len: f64, audio_fx: &str) -> String {
     format!(
         "[{input}:a:0]aformat=sample_fmts=fltp:sample_rates={SAMPLE_RATE}:channel_layouts=stereo,\
-asetpts=PTS-STARTPTS,apad,atrim=start=0:end={},asetpts=PTS-STARTPTS[{label}]",
+asetpts=PTS-STARTPTS{audio_fx},apad,atrim=start=0:end={},asetpts=PTS-STARTPTS[{label}]",
         fmt(len)
     )
 }
@@ -516,6 +562,24 @@ fn push_source(args: &mut Vec<String>, path: &str, start: f64, len: f64, use_nvd
     args.push(fmt(len));
     args.push("-i".into());
     args.push(path.to_string());
+}
+
+fn push_image_source(args: &mut Vec<String>, path: &str, len: f64, fps: f64) {
+    args.push("-loop".into());
+    args.push("1".into());
+    args.push("-framerate".into());
+    args.push(fmt(fps));
+    args.push("-t".into());
+    args.push(fmt(len));
+    args.push("-i".into());
+    args.push(path.to_string());
+}
+
+fn push_slide_source(args: &mut Vec<String>, slide: &SlideConfig, w: u32, h: u32, fps: f64) {
+    args.push("-f".into());
+    args.push("lavfi".into());
+    args.push("-i".into());
+    args.push(slide_lavfi_spec(slide, w, h, fps));
 }
 
 fn push_silence(args: &mut Vec<String>) {
@@ -547,6 +611,22 @@ impl Cmd {
         i
     }
 
+    /// Open a still image as a looped video source and return its input index.
+    fn image_source(&mut self, path: &str, len: f64, fps: f64) -> usize {
+        push_image_source(&mut self.inputs, path, len, fps);
+        let i = self.input_index;
+        self.input_index += 1;
+        i
+    }
+
+    /// Open a lavfi gradient source for a slide and return its input index.
+    fn slide_source(&mut self, slide: &SlideConfig, w: u32, h: u32, fps: f64) -> usize {
+        push_slide_source(&mut self.inputs, slide, w, h, fps);
+        let i = self.input_index;
+        self.input_index += 1;
+        i
+    }
+
     /// Open a silent audio source and return its input index.
     fn silence(&mut self) -> usize {
         push_silence(&mut self.inputs);
@@ -554,6 +634,107 @@ impl Cmd {
         self.input_index += 1;
         i
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_clip_streams(
+    project: &Project,
+    clip: &Clip,
+    src_start: f64,
+    len: f64,
+    settings: &ExportSettings,
+    v_label: &str,
+    a_label: &str,
+    v_fmt: &str,
+    tag: &str,
+    cmd: &mut Cmd,
+) -> Result<()> {
+    let clip_len = clip.duration();
+    let seg_offset = ((src_start - clip.in_point) / clip.effective_speed()).max(0.0);
+
+    if let Some(slide) = clip.slide.as_ref() {
+        let src = cmd.slide_source(slide, settings.width, settings.height, settings.fps);
+        let chain = slide_video_chain(
+            src,
+            slide,
+            clip_len,
+            settings.width,
+            settings.height,
+            settings.fps,
+        );
+        cmd.graph.push(format!(
+            "{chain},trim=start={}:end={},setpts=PTS-STARTPTS,format={v_fmt}[{v_label}]",
+            fmt(seg_offset),
+            fmt(seg_offset + len),
+        ));
+        let s = cmd.silence();
+        cmd.graph.push(normalise_audio(s, a_label, len, ""));
+        return Ok(());
+    }
+
+    let media = project
+        .media_for(&clip.media_id)
+        .ok_or_else(|| anyhow!("Clip references media that is no longer in the project."))?;
+    let rotation = clip.effective_rotation();
+    let rot_v = rotation_filter(rotation)
+        .map(|r| format!(",{r}"))
+        .unwrap_or_default();
+    let blur = should_blur_background_rotated(
+        media,
+        rotation,
+        settings.width,
+        settings.height,
+        project.settings.blur_vertical_background,
+    );
+
+    if media.is_image() {
+        let src = cmd.image_source(&media.path, clip_len, settings.fps);
+        let chain = image_video_chain_rotated(
+            src,
+            clip_len,
+            settings.width,
+            settings.height,
+            settings.fps,
+            clip.ken_burns,
+            blur,
+            tag,
+            &rot_v,
+        );
+        cmd.graph.push(format!(
+            "{chain},trim=start={}:end={},setpts=PTS-STARTPTS,format={v_fmt}[{v_label}]",
+            fmt(seg_offset),
+            fmt(seg_offset + len),
+        ));
+        let s = cmd.silence();
+        cmd.graph.push(normalise_audio(s, a_label, len, ""));
+    } else {
+        // Seek in source time: a timeline span of `len` covers `len * speed`
+        // seconds of the source file.
+        let src_len = len * clip.effective_speed();
+        let src = cmd.source(&media.path, src_start, src_len, settings.use_nvdec);
+        let chain = video_clip_chain_fx(
+            src,
+            settings.width,
+            settings.height,
+            settings.fps,
+            blur,
+            tag,
+            &video_speed_suffix(clip),
+            &rot_v,
+        );
+        cmd.graph.push(format!(
+            "{chain},trim=start=0:end={},setpts=PTS-STARTPTS,format={v_fmt}[{v_label}]",
+            fmt(len),
+        ));
+        if media.has_audio && !clip.muted {
+            let fx = clip_audio_effects(clip);
+            cmd.graph.push(normalise_audio(src, a_label, len, &fx));
+        } else {
+            let s = cmd.silence();
+            cmd.graph.push(normalise_audio(s, a_label, len, ""));
+        }
+    }
+    Ok(())
 }
 
 /// Append one segment's inputs, filters and output to a command being built.
@@ -576,19 +757,18 @@ fn push_segment(
             src_start,
         } => {
             let clip = &project.timeline[*clip_index];
-            let media = project.media_for(&clip.media_id).ok_or_else(|| {
-                anyhow!("Clip references media that is no longer in the project.")
-            })?;
-
-            let src = cmd.source(&media.path, *src_start, len, settings.use_nvdec);
-            cmd.graph.push(normalise(src, &v, len, settings, "yuv420p"));
-
-            if media.has_audio && !clip.muted {
-                cmd.graph.push(normalise_audio(src, &a, len));
-            } else {
-                let s = cmd.silence();
-                cmd.graph.push(normalise_audio(s, &a, len));
-            }
+            push_clip_streams(
+                project,
+                clip,
+                *src_start,
+                len,
+                settings,
+                &v,
+                &a,
+                "yuv420p",
+                &format!("s{slot}"),
+                cmd,
+            )?;
         }
         SegmentKind::Transition {
             boundary_index,
@@ -598,42 +778,37 @@ fn push_segment(
         } => {
             let a_clip = &project.timeline[*boundary_index];
             let b_clip = &project.timeline[*boundary_index + 1];
-            let a_media = project.media_for(&a_clip.media_id).ok_or_else(|| {
-                anyhow!("Clip references media that is no longer in the project.")
-            })?;
-            let b_media = project.media_for(&b_clip.media_id).ok_or_else(|| {
-                anyhow!("Clip references media that is no longer in the project.")
-            })?;
 
-            let a_src = cmd.source(&a_media.path, *a_src_start, len, settings.use_nvdec);
-            let b_src = cmd.source(&b_media.path, *b_src_start, len, settings.use_nvdec);
-
-            cmd.graph
-                .push(normalise(a_src, &format!("{v}a"), len, settings, "yuv444p"));
-            cmd.graph
-                .push(normalise(b_src, &format!("{v}b"), len, settings, "yuv444p"));
+            push_clip_streams(
+                project,
+                a_clip,
+                *a_src_start,
+                len,
+                settings,
+                &format!("{v}a"),
+                &format!("{a}a"),
+                "yuv444p",
+                &format!("s{slot}a"),
+                cmd,
+            )?;
+            push_clip_streams(
+                project,
+                b_clip,
+                *b_src_start,
+                len,
+                settings,
+                &format!("{v}b"),
+                &format!("{a}b"),
+                "yuv444p",
+                &format!("s{slot}b"),
+                cmd,
+            )?;
             // Both inputs are exactly `len` long and start at zero, so the
             // crossfade covers the whole segment and offset is 0.
             cmd.graph.push(format!(
                 "[{v}a][{v}b]xfade=transition={kind}:duration={0}:offset=0,format=yuv420p[{v}]",
                 fmt(len)
             ));
-
-            let a_audio = if a_media.has_audio && !a_clip.muted {
-                a_src
-            } else {
-                cmd.silence()
-            };
-            let b_audio = if b_media.has_audio && !b_clip.muted {
-                b_src
-            } else {
-                cmd.silence()
-            };
-
-            cmd.graph
-                .push(normalise_audio(a_audio, &format!("{a}a"), len));
-            cmd.graph
-                .push(normalise_audio(b_audio, &format!("{a}b"), len));
             // acrossfade of two `len`-long inputs yields exactly `len`.
             cmd.graph.push(format!(
                 "[{a}a][{a}b]acrossfade=d={}:c1=tri:c2=tri[{a}]",
@@ -731,14 +906,27 @@ pub fn concat_args(
 
     match (music_input, project.music.as_ref()) {
         (Some(midx), Some(music)) => {
-            let mut graph = music_filter_chain(music, midx, total);
-            // normalize=0 keeps amix from halving the clip audio when music joins.
-            graph.push(
-                "[0:a:0][music]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]"
-                    .to_string(),
-            );
+            let mut graph: Vec<String> = Vec::new();
+            let clip_audio_label = if project.settings.normalize_audio {
+                graph.push(format!(
+                    "[0:a:0]{LOUDNORM_FILTER},aformat=sample_fmts=fltp:sample_rates={SAMPLE_RATE}:channel_layouts=stereo[clip_norm]"
+                ));
+                "clip_norm"
+            } else {
+                "0:a:0"
+            };
+            graph.extend(music_filter_chain(music, midx, total));
+            graph.extend(mix_music_filters(clip_audio_label, music));
             args.push("-filter_complex".into());
             args.push(graph.join(";"));
+            args.push("-map".into());
+            args.push("[aout]".into());
+        }
+        _ if project.settings.normalize_audio => {
+            args.push("-filter_complex".into());
+            args.push(format!(
+                "[0:a:0]{LOUDNORM_FILTER},aformat=sample_fmts=fltp:sample_rates={SAMPLE_RATE}:channel_layouts=stereo[aout]"
+            ));
             args.push("-map".into());
             args.push("[aout]".into());
         }
@@ -775,6 +963,7 @@ mod tests {
             id: id.into(),
             path: format!("C:\\clips\\{id}.mp4"),
             file_name: format!("{id}.mp4"),
+            kind: crate::project::MediaKind::Video,
             proxy_path: None,
             thumbnail_path: None,
             duration: 30.0,
@@ -795,6 +984,11 @@ mod tests {
             in_point,
             out_point,
             muted: false,
+            volume: 1.0,
+            rotation: 0,
+            speed: 1.0,
+            ken_burns: false,
+            slide: None,
         }
     }
 
@@ -1021,6 +1215,7 @@ mod tests {
             fade_out: 3.0,
             start_offset: 0.0,
             loop_to_fit: false,
+            duck_music: false,
         });
         let args = concat_args(&p, &ExportSettings::default(), "list.txt", 13.0);
         let graph = args.iter().find(|a| a.contains("amix")).unwrap();
@@ -1270,5 +1465,562 @@ mod tests {
         assert!(built.args.iter().any(|a| a == "-/filter_complex"));
         let cmd_len: usize = built.args.iter().map(|a| a.len() + 3).sum();
         assert!(cmd_len < 32_767);
+    }
+
+    #[test]
+    fn speed_converts_source_and_timeline_time_in_segments_and_chunks() {
+        let mut p = project_of(3, 12.0, TransitionSpec::default());
+        p.timeline[0].speed = 0.5; // 24s timeline
+        p.timeline[1].speed = 2.0; // 6s timeline
+        p.timeline[2].speed = 4.0; // 3s timeline
+        let r = resolve_timeline(&p);
+
+        let segs = plan_segments(&p, &r).unwrap();
+        let seg_sum: f64 = segs.iter().map(|s| s.duration).sum();
+        assert!((seg_sum - r.total_duration).abs() < 1e-6);
+
+        // Transition 0 eats 1s timeline = 0.5s source from tail of 0.5x clip 0 (12.0 - 0.5 = 11.5).
+        match &segs[1].kind {
+            SegmentKind::Transition { a_src_start, b_src_start, .. } => {
+                assert!((*a_src_start - 11.5).abs() < 1e-9);
+                assert!((*b_src_start - 0.0).abs() < 1e-9);
+            }
+            other => panic!("expected transition, got {other:?}"),
+        }
+        // Body of 2x clip 1 skips 1s timeline head = 2.0s source.
+        match &segs[2].kind {
+            SegmentKind::Body { src_start, .. } => {
+                assert!((*src_start - 2.0).abs() < 1e-9);
+            }
+            other => panic!("expected body, got {other:?}"),
+        }
+
+        let chunks = plan_chunks(&p, &r, DEFAULT_CHUNK_SIZE).unwrap();
+        let chunk_sum: f64 = chunks.iter().map(|c| c.duration).sum();
+        assert!((chunk_sum - r.total_duration).abs() < 1e-6);
+
+        let built = chunk_args(&p, &r, &chunks[0], &caps(), &ExportSettings::default(), "c0.mkv").unwrap();
+        let g = graph_of(&built.args);
+        assert!(g.contains("setpts=PTS/0.5"), "{g}");
+        assert!(g.contains("atempo=0.5"), "{g}");
+        assert!(g.contains("setpts=PTS/2"), "{g}");
+        assert!(g.contains("atempo=2.0"), "{g}");
+        assert!(g.contains("setpts=PTS/4"), "{g}");
+        assert!(g.contains("atempo=2.0,atempo=2.0"), "{g}");
+
+        // Source -t values are in source seconds (12, 12, 12) while timeline durations differ (24, 6, 3).
+        let t_vals: Vec<&str> = built
+            .args
+            .windows(2)
+            .filter(|w| w[0] == "-t")
+            .map(|w| w[1].as_str())
+            .collect();
+        assert_eq!(t_vals, vec!["12", "12", "12"]);
+    }
+
+    #[test]
+    fn chunk_and_segment_apply_volume_and_rotation_before_scale() {
+        let mut p = project_of(3, 6.0, TransitionSpec { enabled: false, ..Default::default() });
+        p.timeline[0].volume = 1.5;
+        p.timeline[0].rotation = 90;
+        p.timeline[1].volume = 0.35;
+        p.timeline[1].rotation = 180;
+        p.timeline[2].rotation = 270;
+        let r = resolve_timeline(&p);
+
+        let chunks = plan_chunks(&p, &r, DEFAULT_CHUNK_SIZE).unwrap();
+        let built = chunk_args(&p, &r, &chunks[0], &caps(), &ExportSettings::default(), "c0.mkv").unwrap();
+        let g = graph_of(&built.args);
+        assert!(g.contains(",volume=1.5,"), "{g}");
+        assert!(g.contains(",volume=0.35,"), "{g}");
+        assert!(g.contains(",transpose=1,scale="), "{g}");
+        assert!(g.contains(",transpose=1,transpose=1,scale="), "{g}");
+        assert!(g.contains(",transpose=2,scale="), "{g}");
+
+        let segs = plan_segments(&p, &r).unwrap();
+        let s0 = segment_args(&p, &segs[0], &caps(), &ExportSettings::default(), "s0.mkv").unwrap();
+        let sg = graph_of(&s0);
+        assert!(sg.contains(",transpose=1,scale="), "{sg}");
+        assert!(sg.contains(",volume=1.5,"), "{sg}");
+    }
+
+    #[test]
+    fn concat_pass_supports_loudnorm_and_audio_ducking() {
+        let mut p = project_of(2, 5.0, TransitionSpec::default());
+        p.settings.normalize_audio = true;
+
+        // Normalize only (no music).
+        let norm_only = concat_args(&p, &ExportSettings::default(), "list.txt", 9.0);
+        let g_norm = graph_of(&norm_only);
+        assert!(g_norm.contains(LOUDNORM_FILTER), "{g_norm}");
+        assert!(norm_only.iter().any(|a| a == "[aout]"));
+
+        // Duck music without loudnorm -> exact [0:a:0]asplit=2[clip_mix][clip_sc] chain.
+        p.settings.normalize_audio = false;
+        p.music = Some(crate::project::MusicTrack {
+            path: "C:\\music.mp3".into(),
+            file_name: "music.mp3".into(),
+            duration: 120.0,
+            volume: 0.2,
+            fade_in: 1.0,
+            fade_out: 1.0,
+            start_offset: 0.0,
+            loop_to_fit: false,
+            duck_music: true,
+        });
+        let duck_args = concat_args(&p, &ExportSettings::default(), "list.txt", 9.0);
+        let g_duck = graph_of(&duck_args);
+        assert!(g_duck.contains("[0:a:0]asplit=2[clip_mix][clip_sc]"), "{g_duck}");
+        assert!(
+            g_duck.contains(
+                "[music][clip_sc]sidechaincompress=threshold=0.03:ratio=4:attack=50:release=400[music_ducked]"
+            ),
+            "{g_duck}"
+        );
+        assert!(
+            g_duck.contains(
+                "[clip_mix][music_ducked]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]"
+            ),
+            "{g_duck}"
+        );
+
+        // Both loudnorm and ducking together.
+        p.settings.normalize_audio = true;
+        let both = concat_args(&p, &ExportSettings::default(), "list.txt", 9.0);
+        let g_both = graph_of(&both);
+        assert!(g_both.contains(LOUDNORM_FILTER), "{g_both}");
+        assert!(g_both.contains("[clip_norm]asplit=2[clip_mix][clip_sc]"), "{g_both}");
+    }
+
+    #[test]
+    fn chunk_renders_slides_portrait_blur_and_ken_burns_photo() {
+        let mut p = Project::default();
+        p.settings.blur_vertical_background = true;
+
+        let mut portrait_video = media("vid", true);
+        portrait_video.width = 1080;
+        portrait_video.height = 1920;
+
+        let portrait_photo = MediaItem {
+            id: "img".into(),
+            path: "C:\\photos\\vertical.jpg".into(),
+            file_name: "vertical.jpg".into(),
+            kind: crate::project::MediaKind::Image,
+            proxy_path: None,
+            thumbnail_path: None,
+            duration: 4.0,
+            width: 1080,
+            height: 1920,
+            fps: 0.0,
+            has_audio: false,
+            rotation: 0,
+            video_codec: "mjpeg".into(),
+            creation_time: None,
+        };
+
+        p.media.push(portrait_video);
+        p.media.push(portrait_photo);
+
+        // 0: Intro slide (4s)
+        p.timeline.push(Clip {
+            id: "s0".into(),
+            media_id: String::new(),
+            in_point: 0.0,
+            out_point: 4.0,
+            muted: true,
+            volume: 1.0,
+            rotation: 0,
+            speed: 1.0,
+            ken_burns: false,
+            slide: Some(SlideConfig {
+                title: "Summer 2026".into(),
+                subtitle: "Day 1 — Arrival".into(),
+                theme: "midnight".into(),
+                fade_in: 0.5,
+                fade_out: 0.5,
+            }),
+        });
+        // 1: Portrait video (5s)
+        p.timeline.push(clip("v1", "vid", 0.0, 5.0));
+        // 2: Portrait photo with Ken Burns (4s)
+        p.timeline.push(Clip {
+            id: "p2".into(),
+            media_id: "img".into(),
+            in_point: 0.0,
+            out_point: 4.0,
+            muted: false,
+            volume: 1.0,
+            rotation: 0,
+            speed: 1.0,
+            ken_burns: true,
+            slide: None,
+        });
+        // 3: Outro slide (4s)
+        p.timeline.push(Clip {
+            id: "s3".into(),
+            media_id: String::new(),
+            in_point: 0.0,
+            out_point: 4.0,
+            muted: true,
+            volume: 1.0,
+            rotation: 0,
+            speed: 1.0,
+            ken_burns: false,
+            slide: Some(SlideConfig {
+                title: "Thanks for Watching".into(),
+                subtitle: String::new(),
+                theme: "cinema".into(),
+                fade_in: 0.5,
+                fade_out: 0.8,
+            }),
+        });
+
+        let r = resolve_timeline(&p);
+        assert!((r.total_duration - 14.0).abs() < 1e-9);
+        let chunks = plan_chunks(&p, &r, DEFAULT_CHUNK_SIZE).unwrap();
+        assert_eq!(chunks.len(), 1);
+
+        let settings = ExportSettings {
+            use_nvdec: true,
+            ..Default::default()
+        };
+        let built = chunk_args(&p, &r, &chunks[0], &caps(), &settings, "c0.mkv").unwrap();
+        let g = graph_of(&built.args);
+
+        // NVDEC must only be applied to the single real video input, never to slides or photos.
+        assert_eq!(built.args.iter().filter(|a| *a == "-hwaccel").count(), 1);
+        assert!(built.args.iter().any(|a| a.contains("gradients=")));
+        assert!(built.args.iter().any(|a| a == "-loop"));
+        // 2 slides + 1 photo need silence; the video keeps its own audio.
+        assert_eq!(
+            built.args.iter().filter(|a| a.contains("anullsrc")).count(),
+            3
+        );
+        assert!(g.contains("drawtext="), "{g}");
+        assert!(g.contains("Summer 2026"), "{g}");
+        assert!(g.contains("Thanks for Watching"), "{g}");
+        assert!(g.contains("gblur=sigma=28"), "{g}");
+        assert!(g.contains("overlay=(W-w)/2:(H-h)/2"), "{g}");
+        assert!(g.contains("zoompan=z='1+0.08*on/119'"), "{g}");
+        assert!(g.contains("xfade=transition=fade"), "{g}");
+    }
+
+    #[test]
+    fn ken_burns_photo_crossing_chunk_boundary_trims_head_and_remainder() {
+        let mut p = project_of(5, 4.0, TransitionSpec::default());
+        // Make clip 4 (first clip of chunk 1) a Ken Burns photo.
+        p.media[4].kind = crate::project::MediaKind::Image;
+        p.media[4].has_audio = false;
+        p.timeline[4].ken_burns = true;
+
+        let r = resolve_timeline(&p);
+        let chunks = plan_chunks(&p, &r, DEFAULT_CHUNK_SIZE).unwrap();
+        assert_eq!(chunks.len(), 2);
+
+        let built0 = chunk_args(&p, &r, &chunks[0], &caps(), &ExportSettings::default(), "c0.mkv")
+            .unwrap();
+        let g0 = graph_of(&built0.args);
+        // Chunk 0 renders trailing transition into clip 4 -> trims [0..1] of clip 4.
+        assert!(g0.contains("trim=start=0:end=1"), "{g0}");
+        assert!(g0.contains("zoompan=z='1+0.08*on/119'"), "{g0}");
+
+        let built1 = chunk_args(&p, &r, &chunks[1], &caps(), &ExportSettings::default(), "c1.mkv")
+            .unwrap();
+        let g1 = graph_of(&built1.args);
+        // Chunk 1 continues clip 4 from t=1..4 seamlessly.
+        assert!(g1.contains("trim=start=1:end=4"), "{g1}");
+        assert!(g1.contains("zoompan=z='1+0.08*on/119'"), "{g1}");
+    }
+
+    #[test]
+    fn real_ffmpeg_smoke_test_slides_vertical_blur_and_ken_burns() {
+        let bin_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries");
+        let ffmpeg = bin_dir.join("ffmpeg-x86_64-pc-windows-msvc.exe");
+        let ffprobe = bin_dir.join("ffprobe-x86_64-pc-windows-msvc.exe");
+        if !ffmpeg.exists() || !ffprobe.exists() {
+            // Skip cleanly on platforms where the Windows sidecar isn't bundled.
+            return;
+        }
+
+        let temp_base = std::env::var_os("CARGO_TARGET_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let workdir = temp_base.join(format!("hve-smoke-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&workdir).unwrap();
+
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(workdir.clone());
+
+        // 1. Synthesize a 2s portrait phone clip (540x960 with 48kHz stereo tone)
+        //    and a portrait JPEG photo (540x960).
+        let portrait_vid = workdir.join("portrait.mp4");
+        let portrait_img = workdir.join("portrait.jpg");
+
+        let mk_vid = std::process::Command::new(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=540x960:r=30:d=2.5",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000:duration=2.5",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-ac",
+                "2",
+                &portrait_vid.to_string_lossy(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            mk_vid.status.success(),
+            "failed to synthesize portrait clip: {}",
+            String::from_utf8_lossy(&mk_vid.stderr)
+        );
+
+        let mk_img = std::process::Command::new(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=540x960:r=30:d=0.1",
+                "-frames:v",
+                "1",
+                "-update",
+                "1",
+                &portrait_img.to_string_lossy(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            mk_img.status.success(),
+            "failed to synthesize portrait photo: {}",
+            String::from_utf8_lossy(&mk_img.stderr)
+        );
+
+        // 2. Build a 4-clip timeline exercising all 3 features + xfade transitions:
+        //    Title Slide (2.0s) -> Portrait Video with blurred fill (2.0s)
+        //    -> Portrait Photo with Ken Burns & blurred fill (2.0s) -> Ending Slide (2.0s)
+        //    with 0.5s fade transitions -> expected total duration = 8.0 - 1.5 = 6.5s.
+        let mut p = Project {
+            default_transition: TransitionSpec {
+                kind: "fade".into(),
+                duration: 0.5,
+                enabled: true,
+            },
+            ..Default::default()
+        };
+        p.settings.width = 1280;
+        p.settings.height = 720;
+        p.settings.fps = 30.0;
+        p.settings.blur_vertical_background = true;
+
+        p.media.push(MediaItem {
+            id: "vid".into(),
+            path: portrait_vid.to_string_lossy().to_string(),
+            file_name: "portrait.mp4".into(),
+            kind: crate::project::MediaKind::Video,
+            proxy_path: None,
+            thumbnail_path: None,
+            duration: 2.5,
+            width: 540,
+            height: 960,
+            fps: 30.0,
+            has_audio: true,
+            rotation: 0,
+            video_codec: "h264".into(),
+            creation_time: None,
+        });
+        p.media.push(MediaItem {
+            id: "img".into(),
+            path: portrait_img.to_string_lossy().to_string(),
+            file_name: "portrait.jpg".into(),
+            kind: crate::project::MediaKind::Image,
+            proxy_path: None,
+            thumbnail_path: None,
+            duration: 4.0,
+            width: 540,
+            height: 960,
+            fps: 0.0,
+            has_audio: false,
+            rotation: 0,
+            video_codec: "mjpeg".into(),
+            creation_time: None,
+        });
+
+        p.timeline.push(Clip {
+            id: "slide-intro".into(),
+            media_id: String::new(),
+            in_point: 0.0,
+            out_point: 2.0,
+            muted: true,
+            volume: 1.0,
+            rotation: 0,
+            speed: 1.0,
+            ken_burns: false,
+            slide: Some(SlideConfig {
+                title: "Day 2 — Yellowstone".into(),
+                subtitle: "Mom's Road Trip: 2026".into(),
+                theme: "midnight".into(),
+                fade_in: 0.4,
+                fade_out: 0.4,
+            }),
+        });
+        p.timeline.push(clip("clip-vid", "vid", 0.0, 2.0));
+        p.timeline.push(Clip {
+            id: "clip-photo".into(),
+            media_id: "img".into(),
+            in_point: 0.0,
+            out_point: 2.0,
+            muted: false,
+            volume: 1.0,
+            rotation: 0,
+            speed: 1.0,
+            ken_burns: true,
+            slide: None,
+        });
+        p.timeline.push(Clip {
+            id: "slide-outro".into(),
+            media_id: String::new(),
+            in_point: 0.0,
+            out_point: 2.0,
+            muted: true,
+            volume: 1.0,
+            rotation: 0,
+            speed: 1.0,
+            ken_burns: false,
+            slide: Some(SlideConfig {
+                title: "Thanks for Watching".into(),
+                subtitle: "Filmed with Love".into(),
+                theme: "cinema".into(),
+                fade_in: 0.4,
+                fade_out: 0.5,
+            }),
+        });
+
+        let resolved = resolve_timeline(&p);
+        assert!((resolved.total_duration - 6.5).abs() < 1e-6);
+
+        // Use chunk_size = 2 to also exercise multi-chunk boundary splitting + concat!
+        let chunks = plan_chunks(&p, &resolved, 2).unwrap();
+        assert_eq!(chunks.len(), 2);
+
+        let final_mp4 = workdir.join("final.mp4");
+        let settings = ExportSettings {
+            output_path: final_mp4.to_string_lossy().to_string(),
+            width: 1280,
+            height: 720,
+            fps: 30.0,
+            codec: "h264".into(),
+            quality: 26,
+            bitrate_mbps: 10,
+            audio_bitrate_kbps: 192,
+            use_nvdec: false,
+            preset: crate::ffmpeg::filtergraph::ExportPreset::Fast,
+        };
+        let sw_caps = Capabilities::default();
+
+        let mut chunk_paths = Vec::new();
+        for (i, chunk) in chunks.iter().enumerate() {
+            let chunk_mkv = workdir.join(format!("chunk{i:05}.mkv"));
+            let graph_file = workdir.join(format!("chunk{i:05}.graph"));
+            let mut built = chunk_args(
+                &p,
+                &resolved,
+                chunk,
+                &sw_caps,
+                &settings,
+                &chunk_mkv.to_string_lossy(),
+            )
+            .unwrap();
+            if let Some(graph) = built.use_filter_script(&graph_file.to_string_lossy()) {
+                std::fs::write(&graph_file, graph).unwrap();
+            }
+            let out = std::process::Command::new(&ffmpeg)
+                .args(&built.args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "chunk {i} ffmpeg failed:\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            chunk_paths.push(chunk_mkv.to_string_lossy().to_string());
+        }
+
+        let list_path = workdir.join("chunks.txt");
+        std::fs::write(&list_path, concat_list(&chunk_paths)).unwrap();
+        let concat = concat_args(
+            &p,
+            &settings,
+            &list_path.to_string_lossy(),
+            resolved.total_duration,
+        );
+        let concat_out = std::process::Command::new(&ffmpeg)
+            .args(&concat)
+            .output()
+            .unwrap();
+        assert!(
+            concat_out.status.success(),
+            "concat ffmpeg failed:\n{}",
+            String::from_utf8_lossy(&concat_out.stderr)
+        );
+
+        // 3. Verify final MP4 with real ffprobe!
+        let probe_out = std::process::Command::new(&ffprobe)
+            .args([
+                "-v",
+                "quiet",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
+                &final_mp4.to_string_lossy(),
+            ])
+            .output()
+            .unwrap();
+        assert!(probe_out.status.success(), "ffprobe failed");
+
+        let json: serde_json::Value = serde_json::from_slice(&probe_out.stdout).unwrap();
+        let streams = json["streams"].as_array().unwrap();
+        let v_stream = streams
+            .iter()
+            .find(|s| s["codec_type"] == "video")
+            .expect("missing video stream");
+        let a_stream = streams
+            .iter()
+            .find(|s| s["codec_type"] == "audio")
+            .expect("missing audio stream");
+
+        assert_eq!(v_stream["width"].as_u64(), Some(1280));
+        assert_eq!(v_stream["height"].as_u64(), Some(720));
+        assert_eq!(a_stream["channels"].as_u64(), Some(2));
+
+        let out_dur: f64 = json["format"]["duration"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(
+            (out_dur - 6.5).abs() < 0.25,
+            "expected ~6.5s output duration, got {out_dur}s"
+        );
     }
 }

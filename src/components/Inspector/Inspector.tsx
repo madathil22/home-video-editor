@@ -4,12 +4,14 @@ import { CpuChipIcon, InfoIcon, SlidersIcon } from "../Icons";
 import ClipInspector from "./ClipInspector";
 import TransitionInspector from "./TransitionInspector";
 import MusicInspector from "./MusicInspector";
-import { Section } from "./fields";
+import { Section, Toggle } from "./fields";
 
 export default function Inspector() {
   const caps = useEditor((s) => s.caps);
   const settings = useEditor((s) => s.project.settings);
+  const setBlurVerticalBackground = useEditor((s) => s.setBlurVerticalBackground);
   const resolved = useEditor((s) => s.resolved);
+  const setNormalizeAudio = useEditor((s) => s.setNormalizeAudio);
   const hasSelection = useEditor(
     (s) => s.selectedClipIds.length > 0 || s.selectedBoundary !== null
   );
@@ -65,10 +67,29 @@ export default function Inspector() {
           </div>
         </div>
 
+        <div className="rounded-xl bg-panelAlt/50 border border-edge/80 px-2.5 py-2">
+          <Toggle
+            checked={settings.normalizeAudio}
+            onChange={setNormalizeAudio}
+            label="Even out audio"
+          />
+          <p className="text-[10px] text-slate-500 mt-1 leading-snug">
+            Auto-level quiet voices and loud wind or waterfalls on export.
+          </p>
+        </div>
+
+        <div className="rounded-xl bg-panelAlt/50 border border-edge/80 px-2.5 py-2">
+          <Toggle
+            checked={Boolean(settings.blurVerticalBackground)}
+            onChange={(v) => setBlurVerticalBackground(v)}
+            label="Blur background on vertical clips"
+          />
+        </div>
+
         <div
           className={`rounded-xl border px-2.5 py-2 flex items-center gap-2 text-[11px] ${
             caps
-              ? caps.nvencH264
+              ? caps.nvencH264 || caps.videotoolboxH264
                 ? "bg-emerald-500/10 border-emerald-400/30 text-emerald-300"
                 : "bg-amber-500/10 border-amber-400/30 text-amber-300"
               : "bg-panelAlt/60 border-edge text-slate-400"
@@ -77,7 +98,7 @@ export default function Inspector() {
           <span
             className={`w-2 h-2 rounded-full shrink-0 ${
               caps
-                ? caps.nvencH264
+                ? caps.nvencH264 || caps.videotoolboxH264
                   ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
                   : "bg-amber-400"
                 : "bg-slate-500 animate-pulse"
@@ -87,7 +108,9 @@ export default function Inspector() {
             {caps
               ? caps.nvencH264
                 ? "GPU encoding ready (NVENC)"
-                : "CPU encoding (libx264) — slower"
+                : caps.videotoolboxH264
+                  ? "GPU encoding ready (VideoToolbox)"
+                  : "CPU encoding (libx264) — slower"
               : "Checking encoder…"}
           </span>
         </div>
