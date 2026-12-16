@@ -430,6 +430,14 @@ export function ShuffleIcon(props: IconProps) {
   );
 }
 
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="m6 9 6 6 6-6" />
+    </Icon>
+  );
+}
+
 export function CalendarSortIcon(props: IconProps) {
   return (
     <Icon {...props}>
@@ -462,6 +470,16 @@ export function HelpCircleIcon(props: IconProps) {
   );
 }
 
+export function AlertTriangleIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
+      <path d="M12 9v4" />
+      <path d="M12 17h.01" />
+    </Icon>
+  );
+}
+
 export function KeyboardIcon(props: IconProps) {
   return (
     <Icon {...props}>
@@ -488,6 +506,17 @@ export function ShareIcon(props: IconProps) {
       <circle cx="18" cy="19" r="3" />
       <path d="m8.59 13.51 6.83 3.98" />
       <path d="m15.41 6.51-6.82 3.98" />
+    </Icon>
+  );
+}
+
+export function HardDriveIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <line x1="22" x2="2" y1="12" y2="12" />
+      <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+      <line x1="6" x2="6.01" y1="16" y2="16" />
+      <line x1="10" x2="10.01" y1="16" y2="16" />
     </Icon>
   );
 }
