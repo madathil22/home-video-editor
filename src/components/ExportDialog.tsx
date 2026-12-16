@@ -5,6 +5,16 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import * as ipc from "@/lib/ipc";
 import { useEditor } from "@/state/projectStore";
 import { formatEta, formatTime } from "@/lib/format";
+import {
+  buildDefaultOutputPath,
+  EXPORT_TARGETS,
+  extractDirectory,
+  formatEstimatedSize,
+  loadSavedExportPrefs,
+  matchExportTarget,
+  saveExportPrefs,
+  type ExportTargetPreset,
+} from "@/lib/exportPresets";
 import type {
   ExportDoneEvent,
   ExportPlan,
@@ -17,10 +27,13 @@ import {
   CheckCircleIcon,
   CrownIcon,
   ExternalLinkIcon,
+  FilmIcon,
   FolderIcon,
   GaugeIcon,
   RocketIcon,
+  ShareIcon,
   TerminalIcon,
+  TvIcon,
   XIcon,
   ZapIcon,
 } from "./Icons";
@@ -40,18 +53,29 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   const caps = useEditor((s) => s.caps);
   const showToast = useEditor((s) => s.showToast);
 
-  const [settings, setSettings] = useState<ExportSettings>(() => ({
-    outputPath: "",
-    width: project.settings.width,
-    height: project.settings.height,
-    fps: project.settings.fps,
-    codec: "h264",
-    quality: 19,
-    bitrateMbps: 45,
-    audioBitrateKbps: 384,
-    useNvdec: false,
-    preset: "balanced",
-  }));
+  const savedPrefs = useMemo(() => loadSavedExportPrefs(), []);
+  const [lastOutputDir, setLastOutputDir] = useState<string | undefined>(
+    () => savedPrefs?.lastOutputDir
+  );
+
+  const [settings, setSettings] = useState<ExportSettings>(() => {
+    const savedCodec =
+      savedPrefs?.codec === "hevc" && caps && !caps.nvencHevc
+        ? "h264"
+        : (savedPrefs?.codec ?? "h264");
+    return {
+      outputPath: "",
+      width: savedPrefs?.width ?? project.settings.width,
+      height: savedPrefs?.height ?? project.settings.height,
+      fps: savedPrefs?.fps ?? project.settings.fps,
+      codec: savedCodec,
+      quality: 19,
+      bitrateMbps: savedPrefs?.bitrateMbps ?? 45,
+      audioBitrateKbps: 384,
+      useNvdec: savedPrefs?.useNvdec ?? false,
+      preset: savedPrefs?.preset ?? "balanced",
+    };
+  });
 
   const [plan, setPlan] = useState<ExportPlan | null>(null);
   const [showCommand, setShowCommand] = useState(false);
@@ -62,6 +86,29 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   const startedAt = useRef<number>(0);
 
   const patch = (p: Partial<ExportSettings>) => setSettings((s) => ({ ...s, ...p }));
+
+  // Persist user-selected export preferences so reopening picks up where they left off.
+  useEffect(() => {
+    saveExportPrefs({
+      preset: settings.preset,
+      width: settings.width,
+      height: settings.height,
+      fps: settings.fps,
+      codec: settings.codec,
+      bitrateMbps: settings.bitrateMbps,
+      useNvdec: settings.useNvdec,
+      lastOutputDir,
+    });
+  }, [
+    settings.preset,
+    settings.width,
+    settings.height,
+    settings.fps,
+    settings.codec,
+    settings.bitrateMbps,
+    settings.useNvdec,
+    lastOutputDir,
+  ]);
 
   useEffect(() => {
     const unlisten = [
@@ -108,10 +155,14 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   const chooseOutput = async () => {
     const suggested = `${project.timeline.length ? "home-video" : "video"}.mp4`;
     const path = await save({
-      defaultPath: suggested,
+      defaultPath: buildDefaultOutputPath(lastOutputDir, suggested),
       filters: [{ name: "MP4 video", extensions: ["mp4"] }],
     });
-    if (path) patch({ outputPath: path });
+    if (path) {
+      const dir = extractDirectory(path);
+      if (dir) setLastOutputDir(dir);
+      patch({ outputPath: path });
+    }
   };
 
   const start = async () => {
@@ -151,6 +202,28 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
 
   const busy = phase === "running";
   const isHw = plan ? plan.hardware : Boolean(caps?.nvencH264);
+  const activeTargetId = matchExportTarget(settings);
+  const estimatedSize = formatEstimatedSize(
+    resolved.totalDuration,
+    settings.bitrateMbps,
+    settings.audioBitrateKbps
+  );
+
+  const applyTarget = (target: ExportTargetPreset) => {
+    patch({
+      width: target.width,
+      height: target.height,
+      bitrateMbps: target.bitrateMbps,
+      codec: target.codec,
+      preset: target.preset,
+    });
+  };
+
+  const targetIcon = (id: ExportTargetPreset["id"]) => {
+    if (id === "youtube-4k") return <TvIcon className="w-4 h-4 text-cyan-400" />;
+    if (id === "youtube-1080p") return <FilmIcon className="w-4 h-4 text-sky-400" />;
+    return <ShareIcon className="w-4 h-4 text-violet-400" />;
+  };
 
   const presetCards: {
     id: ExportPreset;
@@ -210,6 +283,50 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="px-5 py-4 space-y-4">
+          <div>
+            <div className="label">Quick export targets</div>
+            <div className="grid grid-cols-3 gap-2">
+              {EXPORT_TARGETS.map((target) => {
+                const active = activeTargetId === target.id;
+                const targetSize = formatEstimatedSize(
+                  resolved.totalDuration,
+                  target.bitrateMbps,
+                  settings.audioBitrateKbps
+                );
+                return (
+                  <button
+                    key={target.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => applyTarget(target)}
+                    title={target.description}
+                    className={`text-left p-2.5 rounded-xl border transition-all duration-150
+                                disabled:opacity-45 disabled:pointer-events-none ${
+                                  active
+                                    ? "border-cyan-400 bg-gradient-to-br from-cyan-500/15 to-violet-500/15 shadow-neon-cyan text-white"
+                                    : "border-edge bg-panelAlt/60 hover:border-slate-600 text-slate-300"
+                                }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      {targetIcon(target.id)}
+                      {resolved.totalDuration > 0 ? (
+                        <span className="text-[10px] font-mono text-cyan-300/90 tabular-nums">
+                          {targetSize}
+                        </span>
+                      ) : active ? (
+                        <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,1)]" />
+                      ) : null}
+                    </div>
+                    <div className="text-xs font-semibold leading-tight">{target.label}</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5 font-mono">
+                      {target.badge}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div>
             <div className="label">Save to</div>
             <div className="flex gap-2">
@@ -352,6 +469,15 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
               <span>Timeline length</span>
               <span className="font-mono text-slate-200 tabular-nums">
                 {formatTime(resolved.totalDuration)}
+              </span>
+            </div>
+            <div
+              className="flex justify-between items-center text-slate-400"
+              title={`Estimated from ${settings.bitrateMbps} Mb/s video + ${settings.audioBitrateKbps} kb/s audio`}
+            >
+              <span>Estimated output size</span>
+              <span className="font-mono text-cyan-300 font-medium tabular-nums">
+                {estimatedSize}
               </span>
             </div>
             <div className="flex justify-between items-center text-slate-400">

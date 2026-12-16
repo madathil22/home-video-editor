@@ -4,23 +4,25 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import * as ipc from "@/lib/ipc";
 import { useEditor } from "@/state/projectStore";
 import { buildProxies, importPaths, isAudioFile } from "@/lib/import";
+import { formatTime } from "@/lib/format";
 import MediaBin from "@/components/MediaBin";
 import TransitionBar from "@/components/TransitionBar";
 import Timeline from "@/components/Timeline/Timeline";
 import PreviewPlayer from "@/components/Preview/PreviewPlayer";
 import Inspector from "@/components/Inspector/Inspector";
 import ExportDialog from "@/components/ExportDialog";
+import HistoryPopover from "@/components/HistoryPopover";
+import ShortcutsModal from "@/components/ShortcutsModal";
 import {
   AlertCircleIcon,
   ClapperSparkIcon,
   CpuChipIcon,
   FilmIcon,
   FolderOpenIcon,
-  RedoIcon,
+  HelpCircleIcon,
   RocketIcon,
   SaveIcon,
   SparklesIcon,
-  UndoIcon,
 } from "@/components/Icons";
 
 export default function App() {
@@ -30,13 +32,10 @@ export default function App() {
   const toast = useEditor((s) => s.toast);
   const projectPath = useEditor((s) => s.projectPath);
   const caps = useEditor((s) => s.caps);
-  const canUndo = useEditor((s) => s.past.length > 0);
-  const canRedo = useEditor((s) => s.future.length > 0);
-  const undo = useEditor((s) => s.undo);
-  const redo = useEditor((s) => s.redo);
   const dismissToast = useEditor((s) => s.dismissToast);
   const [dropping, setDropping] = useState(false);
   const [showExport, setShowExport] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
 
   // --- startup -------------------------------------------------------------
   useEffect(() => {
@@ -164,6 +163,13 @@ export default function App() {
       const frame = 1 / Math.max(1, s.project.settings.fps);
       const ctrl = e.ctrlKey || e.metaKey;
 
+      if (!ctrl && !e.altKey && e.key === "?" && !showExport) {
+        e.preventDefault();
+        setShowShortcuts((v) => !v);
+        return;
+      }
+      // Don't mutate the timeline while a modal dialog is open.
+      if (showExport || showShortcuts) return;
       if (ctrl && e.key.toLowerCase() === "s") {
         e.preventDefault();
         void saveProject(e.shiftKey);
@@ -192,6 +198,16 @@ export default function App() {
       if (ctrl && e.key.toLowerCase() === "a") {
         e.preventDefault();
         s.selectAllClips();
+        return;
+      }
+
+      if (!ctrl && !e.altKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (s.splitClipAtPlayhead()) {
+          s.showToast("info", `Split clip at ${formatTime(s.playhead)}.`);
+        } else if (s.project.timeline.length > 0) {
+          s.showToast("info", "Place the playhead at least 0.1s inside a clip to split it.");
+        }
         return;
       }
 
@@ -233,7 +249,7 @@ export default function App() {
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [store, saveProject, openProject]);
+  }, [store, saveProject, openProject, showExport, showShortcuts]);
 
   const fileName = projectPath?.split(/[\\/]/).pop() ?? "Untitled project";
 
@@ -291,26 +307,17 @@ export default function App() {
           </div>
         )}
 
-        <div className="flex items-center bg-panelAlt/70 border border-edge rounded-lg p-0.5">
-          <button
-            className="p-1.5 rounded-md text-slate-300 hover:text-white hover:bg-white/[0.08]
-                       disabled:opacity-30 disabled:pointer-events-none transition-colors"
-            onClick={undo}
-            disabled={!canUndo}
-            title="Undo (Ctrl+Z)"
-          >
-            <UndoIcon className="w-3.5 h-3.5" />
-          </button>
-          <button
-            className="p-1.5 rounded-md text-slate-300 hover:text-white hover:bg-white/[0.08]
-                       disabled:opacity-30 disabled:pointer-events-none transition-colors"
-            onClick={redo}
-            disabled={!canRedo}
-            title="Redo (Ctrl+Shift+Z)"
-          >
-            <RedoIcon className="w-3.5 h-3.5" />
-          </button>
-        </div>
+        <HistoryPopover />
+
+        <button
+          type="button"
+          className="p-1.5 rounded-lg text-slate-400 hover:text-cyan-300 hover:bg-white/[0.07] transition-colors"
+          onClick={() => setShowShortcuts(true)}
+          title="Keyboard shortcuts (?)"
+          aria-label="Keyboard shortcuts"
+        >
+          <HelpCircleIcon className="w-4 h-4" />
+        </button>
 
         <button
           className="btn-ghost text-xs"
@@ -396,6 +403,7 @@ export default function App() {
       )}
 
       {showExport && <ExportDialog onClose={() => setShowExport(false)} />}
+      {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
     </div>
   );
 }
