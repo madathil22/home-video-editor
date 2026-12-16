@@ -1,9 +1,8 @@
 {
-  "ai": "copilot",
-  "ai_skills": true,
+  "ai": "gemini",
   "feature_numbering": "sequential",
   "here": true,
-  "integration": "copilot",
+  "integration": "gemini",
   "script": "ps",
-  "speckit_version": "1.0.13"
+  "speckit_version": "1.5.1"
 }
