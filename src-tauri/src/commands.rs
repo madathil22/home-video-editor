@@ -16,6 +16,7 @@ use crate::ffmpeg::segmented::{
 };
 use crate::ffmpeg::{caps as caps_mod, proxy};
 use crate::project::{resolve_timeline, MediaItem, Project, ResolvedTimeline};
+use crate::updater::{self, UpdateCheckResult};
 
 /// Tauri commands must return a serialisable error, and `anyhow::Error` is not.
 /// Everything user-facing is funnelled through a plain string so the UI can show
@@ -28,6 +29,50 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 
 #[derive(Default)]
 pub struct CapsCache(pub Mutex<Option<Capabilities>>);
+
+/// Holds a `.hveproj` file path passed on the command line (e.g. when the user
+/// double-clicks a saved project file in Explorer or Finder).
+#[derive(Default)]
+pub struct StartupProject(pub Mutex<Option<String>>);
+
+impl StartupProject {
+    pub fn from_env() -> Self {
+        Self(Mutex::new(extract_project_arg(std::env::args().skip(1))))
+    }
+}
+
+/// Find the first `.hveproj` file path in CLI arguments, ignoring flags (`-...`).
+pub fn extract_project_arg<I, S>(args: I) -> Option<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    for raw in args {
+        let trimmed = raw.as_ref().trim();
+        if trimmed.is_empty() || trimmed.starts_with('-') {
+            continue;
+        }
+        let path = std::path::Path::new(trimmed);
+        let is_hveproj = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("hveproj"));
+        if is_hveproj {
+            if path.is_relative() {
+                if let Ok(cwd) = std::env::current_dir() {
+                    return Some(cwd.join(path).to_string_lossy().to_string());
+                }
+            }
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
+#[tauri::command]
+pub fn get_startup_project(state: State<'_, StartupProject>) -> Option<String> {
+    state.0.lock().clone()
+}
 
 /// Capability probing runs trial encodes, so it is done once and reused.
 ///
@@ -267,6 +312,27 @@ pub fn proxy_concurrency() -> usize {
     proxy::PROXY_CONCURRENCY
 }
 
+#[tauri::command]
+pub async fn check_for_update(app: AppHandle) -> CmdResult<UpdateCheckResult> {
+    Ok(updater::check_for_update(&app).await)
+}
+
+#[tauri::command]
+pub async fn download_and_install_update(
+    app: AppHandle,
+    download_url: String,
+    version: String,
+) -> CmdResult<()> {
+    updater::download_and_install_update(&app, download_url, version)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+pub fn restart_app(app: AppHandle) {
+    app.restart();
+}
+
 /// Extract a single crisp cover/thumbnail frame at timeline position `time`
 /// into `output_path` (PNG or JPEG) via the bundled ffmpeg sidecar.
 #[tauri::command]
@@ -287,4 +353,27 @@ pub async fn capture_frame(
         ));
     }
     Ok(output_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_hveproj_path_from_cli_args() {
+        let found = extract_project_arg(["--flag", "C:\\Videos\\trip.hveproj", "other.mp4"]);
+        assert_eq!(found.as_deref(), Some("C:\\Videos\\trip.hveproj"));
+    }
+
+    #[test]
+    fn matches_hveproj_case_insensitively() {
+        let found = extract_project_arg(["D:\\Holiday\\VACATION.HVEPROJ"]);
+        assert_eq!(found.as_deref(), Some("D:\\Holiday\\VACATION.HVEPROJ"));
+    }
+
+    #[test]
+    fn ignores_flags_and_non_project_files() {
+        assert_eq!(extract_project_arg(["--devtools", "clip.mp4", "-v"]), None);
+        assert_eq!(extract_project_arg(Vec::<String>::new()), None);
+    }
 }

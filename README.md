@@ -1,8 +1,9 @@
 # Home Video Editor
 
-A small Windows video editor for stitching action-cam clips into a single 4K
-YouTube upload. It does six things and nothing else: import, timeline, trim,
-transitions, background music, and a GPU-accelerated 4K export.
+A fast, focused desktop video editor (Windows & macOS) for stitching action-cam
+and phone clips into a single 4K YouTube upload. It does six things and nothing
+else: import, timeline, trim, transitions, background music, and a
+GPU-accelerated 4K export.
 
 ## The workflow it is built around
 
@@ -45,9 +46,48 @@ than failing.
 
 ## Installing
 
-Download the latest `Home Video Editor_<version>_x64-setup.exe` from the
-[Releases page](../../releases/latest) and run it. ffmpeg and ffprobe are
-bundled, so there is nothing else to install.
+Download the latest installer from the [Releases page](../../releases/latest).
+`ffmpeg` and `ffprobe` are bundled in every installer, so there is nothing else
+to install.
+
+- **Windows (x64)**: Run `Home Video Editor_<version>_x64-setup.exe`. The NSIS
+  installer creates Desktop and Start Menu shortcuts and registers `.hveproj`
+  so double-clicking a saved project opens it directly in the app.
+  - **Windows SmartScreen note**: Because releases are not yet signed with a
+    paid Authenticode certificate, Windows Defender SmartScreen may show
+    *"Windows protected your PC"*. Click **More info → Run anyway** to run the
+    installer.
+- **macOS (Apple Silicon / Intel)**: Open
+  `Home Video Editor_<version>_aarch64.dmg` and drag **Home Video Editor** into
+  **Applications**.
+  - **macOS Gatekeeper note**: Because releases are not yet Apple-notarized,
+    macOS may warn that the app is from an unidentified developer on first
+    launch. Right-click **Home Video Editor** in Applications and choose
+    **Open** (or allow it once under **System Settings → Privacy & Security**).
+
+### Automatic in-app updates
+
+Home Video Editor checks GitHub Releases (`latest.json`) quietly in the
+background on launch, and you can also click **Updates** in the top bar at any
+time. When a newer version is available, a banner appears with a live progress
+bar and an **Update & Restart** button.
+
+#### Maintainer setup for signed updater artifacts
+
+Releases built via `.github/workflows/release.yml` have
+`bundle.createUpdaterArtifacts: true` enabled and publish `latest.json` + `.sig`
+files automatically when a Tauri signing keypair is configured:
+
+```powershell
+# Generate a signing keypair (keep the private key secret — NEVER commit *.key!)
+npm run tauri signer generate -- -w ~/.tauri/home-video-editor.key
+```
+
+1. Copy the generated **public key** string into `plugins.updater.pubkey` in
+   `src-tauri/tauri.conf.json`.
+2. Add the **private key** contents as the `TAURI_SIGNING_PRIVATE_KEY` GitHub
+   Actions repository secret (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if you
+   set a passphrase).
 
 To build it yourself, see [Development](#development).
 
@@ -55,27 +95,42 @@ See [CHANGELOG.md](CHANGELOG.md) for what changed between versions.
 
 ## Requirements
 
-- Windows 10/11 x64
-- Node 18+ and the Rust toolchain (MSVC), plus VS 2022 C++ Build Tools
-- An NVIDIA GPU for hardware encoding (optional — falls back to `libx264`)
+- **Windows 10/11 x64** (NVIDIA NVENC GPU optional — falls back to `libx264`)
+  or **macOS 11+** (Apple Silicon or Intel with Apple **VideoToolbox** hardware
+  encoding, falling back to `libx264`)
+- Node 18+ and the Rust toolchain (MSVC + VS 2022 C++ Build Tools on Windows,
+  Xcode Command Line Tools on macOS)
 
-The ffmpeg and ffprobe sidecars are **not committed** — they are ~138 MB each,
-past GitHub's 100 MB file limit. `tools/fetch-ffmpeg.ps1` downloads them into
-`src-tauri/binaries/`.
+The `ffmpeg` and `ffprobe` sidecars are **not committed** — they are ~138 MB
+each, past GitHub's 100 MB file limit:
 
-They are **pinned to ffmpeg 8.1.2**. Do not upgrade them without re-running the
-NVENC trial encode: ffmpeg 9.0 and master require NVENC API 13.1 (driver
-≥ 610.00), and will fail to open `h264_nvenc` on older drivers.
+- Windows: `.\tools\fetch-ffmpeg.ps1` downloads the pinned Windows build into
+  `src-tauri/binaries/`.
+- macOS: `./tools/fetch-ffmpeg.sh` (auto-detects Apple Silicon `aarch64` or
+  Intel `x86_64`) downloads static macOS VideoToolbox-enabled binaries into
+  `src-tauri/binaries/`.
+
+Windows sidecars are **pinned to ffmpeg 8.1.x**. Do not upgrade them without
+re-running the NVENC trial encode: ffmpeg 9.0 and master require NVENC API 13.1
+(driver ≥ 610.00), and will fail to open `h264_nvenc` on older drivers.
 
 ## Development
 
 ```powershell
+# Windows
 npm install
 .\tools\fetch-ffmpeg.ps1   # once, to populate src-tauri\binaries
-npm run tauri dev      # run the app
-npm run typecheck      # TypeScript
+npm run tauri dev          # run the app
+npm run typecheck          # TypeScript
+npm test                   # Vitest unit tests
 cargo test --manifest-path src-tauri\Cargo.toml
-npm run tauri build    # produce an installer
+npm run tauri build        # produce Windows NSIS installer
+
+# macOS
+npm install
+./tools/fetch-ffmpeg.sh    # once, to populate src-tauri/binaries
+npm run tauri dev
+npm run tauri build        # produce macOS .dmg + updater bundle
 ```
 
 Release builds **must** go through `npm run tauri build`; a plain
@@ -123,7 +178,9 @@ at realistic scale:
 An earlier benchmark here concluded segmented export was not worth building. It
 used three clips, never reached either failure, and was wrong.
 
-### Measured on a GTX 1660, 16 clips at 4K30, 65 s of output
+### Measured on a GTX 1660 (driver 610.88, FFmpeg 8.1.4), 16 clips at 4K30, 65 s of output
+
+#### Historical architecture comparison
 
 | Approach | Wall clock | Peak RAM | Notes |
 |---|---|---|---|
@@ -133,8 +190,23 @@ used three clips, never reached either failure, and was wrong.
 | Two segment jobs in parallel | ~75 s | low | 8 segments: 23.7 s → 17.6 s |
 | One graph, whole timeline, concat filter | 66 s | 9.2 GB | writes the MP4 directly |
 | One graph, one input per clip + `split` | 54 s | 9.5 GB | fewest decodes |
-| **Chunked graph, 4 clips per chunk (current)** | **71 s** | **4.3 GB** | 4 jobs + concat (runs 2 in parallel on GPU) |
+| Chunked graph, 4 clips per chunk (1× baseline) | 71 s | 4.3 GB | 4 jobs + concat (v0.2 prototype) |
 | Chunked graph, 8 clips per chunk | 67 s | 6.1 GB | 2 jobs + concat |
+
+#### v0.3.0 chunked export presets (`tools/bench-4k.ps1`, 4-clip chunks + concat)
+
+| Preset | Concurrency | Wall clock | Peak RAM | Output size | Speed |
+|---|---|---|---|---|---|
+| **Balanced** *(default)* | **2× GPU** | **64.6 s** | **8.2 GB** | 434 MB | **1.01×** |
+| High quality (`p6 HQ`) | 2× GPU | 78.3 s | 8.1 GB | 433 MB | 0.83× |
+| Fast (`p4`) | 2× GPU | 83.5 s | 7.5 GB | 425 MB | 0.78× |
+| Balanced *(sequential)* | 1× GPU | 93.1 s | 4.3 GB | 434 MB | 0.70× |
+
+*Note: running 2 chunks in parallel cuts Balanced 4K export time by **30.5%**
+(93.1 s → 64.6 s, achieving >1.0× realtime on a GTX 1660) at ~2× per-chunk RAM
+(~4.3 GB × 2). End-to-end VFR + mixed 60/120 fps + 90°-rotated portrait
+validation (`tools/bench-4k.ps1`) also passes cleanly (`3840×2160 @ 30 fps`,
+exact 13.0 s output in 20.5 s wall / 3.35 GB peak RAM).*
 
 What this says:
 
@@ -154,13 +226,19 @@ What this says:
 
 The Export dialog exposes three presets (defaulting to **Balanced**):
 
-- **Fast** — NVENC `-preset p4` without lookahead/AQ overhead (`veryfast` on CPU).
-- **Balanced** *(default)* — NVENC `-preset p4 -tune hq` with lookahead and AQ (`fast` on CPU).
-- **High quality** — NVENC `-preset p6 -tune hq` with lookahead and AQ (`medium` on CPU).
+- **Fast** — NVENC `-preset p4` without lookahead/AQ overhead, VideoToolbox `-prio_speed 1`, or `veryfast` on CPU.
+- **Balanced** *(default)* — NVENC `-preset p4 -tune hq` with lookahead and AQ, VideoToolbox balanced (`-prio_speed 0`), or `fast` on CPU.
+- **High quality** — NVENC `-preset p6 -tune hq` with lookahead and AQ, VideoToolbox lookahead (`-frames_before 1 -frames_after 1`), or `medium` on CPU.
 
-The prototype scripts that produced the benchmark table above remain in
-`tools/prototypes/` (`mkconcat.cjs`, `mkconcat2.cjs`, `mkchunk.cjs`) for
-reference.
+### Reproducing validation & 4K benchmarks
+
+Run `.\tools\bench-4k.ps1` to validate variable frame rate (VFR), mixed
+60/120 fps timelines, and 90°-rotated portrait clips end-to-end, and to
+benchmark 16-clip 4K30 chunked exports across all presets on your machine's
+bundled FFmpeg and GPU.
+
+The earlier prototype scripts remain in `tools/prototypes/` (`mkconcat.cjs`,
+`mkconcat2.cjs`, `mkchunk.cjs`) for reference.
 
 ## Keyboard
 

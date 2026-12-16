@@ -1,7 +1,7 @@
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 
-use super::caps::Capabilities;
+use super::caps::{Capabilities, VideoEncoderKind};
 use super::visual::{
     fit_canvas_chain, image_video_chain_rotated, should_blur_background_rotated,
     slide_lavfi_spec, slide_video_chain,
@@ -312,66 +312,112 @@ pub fn video_encoder_args(caps: &Capabilities, settings: &ExportSettings, fps: f
     args.push("-c:v".into());
     args.push(encoder.into());
 
-    if caps.uses_hardware(prefer_hevc) {
-        let nvenc_preset = match settings.preset {
-            ExportPreset::Fast | ExportPreset::Balanced => "p4",
-            ExportPreset::Quality => "p6",
-        };
-        let profile = if prefer_hevc { "main" } else { "high" };
+    match caps.encoder_kind(prefer_hevc) {
+        VideoEncoderKind::Nvenc => {
+            let nvenc_preset = match settings.preset {
+                ExportPreset::Fast | ExportPreset::Balanced => "p4",
+                ExportPreset::Quality => "p6",
+            };
+            let profile = if prefer_hevc { "main" } else { "high" };
 
-        args.push("-preset".into());
-        args.push(nvenc_preset.into());
-        if !matches!(settings.preset, ExportPreset::Fast) {
-            args.push("-tune".into());
-            args.push("hq".into());
-        }
-        args.extend(
-            ["-rc", "vbr", "-profile:v", profile]
-                .iter()
-                .map(|s| s.to_string()),
-        );
-        args.push("-cq".into());
-        args.push(settings.quality.to_string());
-        args.push("-b:v".into());
-        args.push(format!("{}M", settings.bitrate_mbps));
-        args.push("-maxrate".into());
-        args.push(format!("{}M", (settings.bitrate_mbps as f64 * 1.5) as u32));
-        args.push("-bufsize".into());
-        args.push(format!("{}M", settings.bitrate_mbps * 3));
-
-        if !matches!(settings.preset, ExportPreset::Fast) {
-            args.push("-bf".into());
-            args.push("3".into());
-            if caps.b_ref_mode {
-                args.push("-b_ref_mode".into());
-                args.push("middle".into());
+            args.push("-preset".into());
+            args.push(nvenc_preset.into());
+            if !matches!(settings.preset, ExportPreset::Fast) {
+                args.push("-tune".into());
+                args.push("hq".into());
             }
             args.extend(
+                ["-rc", "vbr", "-profile:v", profile]
+                    .iter()
+                    .map(|s| s.to_string()),
+            );
+            args.push("-cq".into());
+            args.push(settings.quality.to_string());
+            args.push("-b:v".into());
+            args.push(format!("{}M", settings.bitrate_mbps));
+            args.push("-maxrate".into());
+            args.push(format!("{}M", (settings.bitrate_mbps as f64 * 1.5) as u32));
+            args.push("-bufsize".into());
+            args.push(format!("{}M", settings.bitrate_mbps * 3));
+
+            if !matches!(settings.preset, ExportPreset::Fast) {
+                args.push("-bf".into());
+                args.push("3".into());
+                if caps.b_ref_mode {
+                    args.push("-b_ref_mode".into());
+                    args.push("middle".into());
+                }
+                args.extend(
+                    [
+                        "-rc-lookahead",
+                        "20",
+                        "-spatial-aq",
+                        "1",
+                        "-aq-strength",
+                        "8",
+                        "-temporal-aq",
+                        "1",
+                    ]
+                    .iter()
+                    .map(|s| s.to_string()),
+                );
+            }
+        }
+        VideoEncoderKind::VideoToolbox => {
+            let profile = if prefer_hevc { "main" } else { "high" };
+            args.extend(
                 [
-                    "-rc-lookahead",
-                    "20",
-                    "-spatial-aq",
+                    "-profile:v",
+                    profile,
+                    "-allow_sw",
                     "1",
-                    "-aq-strength",
-                    "8",
-                    "-temporal-aq",
-                    "1",
+                    "-realtime",
+                    "0",
                 ]
                 .iter()
                 .map(|s| s.to_string()),
             );
+
+            match settings.preset {
+                ExportPreset::Fast => {
+                    args.extend(["-prio_speed", "1"].iter().map(|s| s.to_string()));
+                }
+                ExportPreset::Balanced => {
+                    args.extend(["-prio_speed", "0"].iter().map(|s| s.to_string()));
+                }
+                ExportPreset::Quality => {
+                    args.extend(
+                        ["-prio_speed", "0", "-frames_before", "1", "-frames_after", "1"]
+                            .iter()
+                            .map(|s| s.to_string()),
+                    );
+                }
+            }
+
+            args.push("-b:v".into());
+            args.push(format!("{}M", settings.bitrate_mbps));
+            args.push("-maxrate".into());
+            args.push(format!("{}M", (settings.bitrate_mbps as f64 * 1.5) as u32));
+            args.push("-bufsize".into());
+            args.push(format!("{}M", settings.bitrate_mbps * 3));
+
+            if prefer_hevc {
+                // `hvc1` tag ensures native playback in QuickTime, Finder, and iOS.
+                args.extend(["-tag:v", "hvc1"].iter().map(|s| s.to_string()));
+            }
         }
-    } else {
-        // Software fallback keeps the export working without a usable NVENC.
-        let sw_preset = match settings.preset {
-            ExportPreset::Fast => "veryfast",
-            ExportPreset::Balanced => "fast",
-            ExportPreset::Quality => "medium",
-        };
-        args.push("-preset".into());
-        args.push(sw_preset.into());
-        args.push("-crf".into());
-        args.push(settings.quality.to_string());
+        VideoEncoderKind::Software => {
+            // Software fallback keeps the export working without a usable hardware encoder.
+            let sw_preset = match settings.preset {
+                ExportPreset::Fast => "veryfast",
+                ExportPreset::Balanced => "fast",
+                ExportPreset::Quality => "medium",
+            };
+            args.push("-preset".into());
+            args.push(sw_preset.into());
+            args.push("-crf".into());
+            args.push(settings.quality.to_string());
+        }
     }
 
     args.push("-g".into());
@@ -1198,6 +1244,83 @@ mod tests {
         }"#;
         let parsed: ExportSettings = serde_json::from_str(json).unwrap();
         assert_eq!(parsed.preset, ExportPreset::Balanced);
+    }
+
+    #[test]
+    fn videotoolbox_h264_presets_map_to_expected_flags() {
+        let caps = Capabilities {
+            videotoolbox_h264: true,
+            videotoolbox_hevc: true,
+            ..Default::default()
+        };
+
+        let fast = video_encoder_args(
+            &caps,
+            &ExportSettings {
+                preset: ExportPreset::Fast,
+                ..Default::default()
+            },
+            30.0,
+        );
+        assert!(fast.iter().any(|a| a == "h264_videotoolbox"));
+        let prio = fast.iter().position(|a| a == "-prio_speed").unwrap();
+        assert_eq!(fast[prio + 1], "1");
+        assert!(!fast.iter().any(|a| a == "-frames_before"));
+        assert!(!fast.iter().any(|a| a == "-rc"));
+        assert!(!fast.iter().any(|a| a == "-cq"));
+        assert!(!fast.iter().any(|a| a == "-tag:v"));
+
+        let balanced = video_encoder_args(
+            &caps,
+            &ExportSettings {
+                preset: ExportPreset::Balanced,
+                ..Default::default()
+            },
+            30.0,
+        );
+        let prio = balanced.iter().position(|a| a == "-prio_speed").unwrap();
+        assert_eq!(balanced[prio + 1], "0");
+        assert!(balanced.iter().any(|a| a == "-allow_sw"));
+        assert!(!balanced.iter().any(|a| a == "-frames_before"));
+
+        let quality = video_encoder_args(
+            &caps,
+            &ExportSettings {
+                preset: ExportPreset::Quality,
+                ..Default::default()
+            },
+            30.0,
+        );
+        let prio = quality.iter().position(|a| a == "-prio_speed").unwrap();
+        assert_eq!(quality[prio + 1], "0");
+        assert!(quality.iter().any(|a| a == "-frames_before"));
+        assert!(quality.iter().any(|a| a == "-frames_after"));
+        let prof = quality.iter().position(|a| a == "-profile:v").unwrap();
+        assert_eq!(quality[prof + 1], "high");
+    }
+
+    #[test]
+    fn videotoolbox_hevc_uses_main_profile_and_hvc1_tag() {
+        let caps = Capabilities {
+            videotoolbox_h264: true,
+            videotoolbox_hevc: true,
+            ..Default::default()
+        };
+        let hevc = video_encoder_args(
+            &caps,
+            &ExportSettings {
+                codec: "hevc".into(),
+                ..Default::default()
+            },
+            30.0,
+        );
+        assert!(hevc.iter().any(|a| a == "hevc_videotoolbox"));
+        let prof = hevc.iter().position(|a| a == "-profile:v").unwrap();
+        assert_eq!(hevc[prof + 1], "main");
+        let tag = hevc.iter().position(|a| a == "-tag:v").unwrap();
+        assert_eq!(hevc[tag + 1], "hvc1");
+        assert!(hevc.iter().any(|a| a == "-b:v"));
+        assert!(hevc.iter().any(|a| a == "-pix_fmt"));
     }
 
     #[test]

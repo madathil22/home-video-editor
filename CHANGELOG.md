@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.3.0
+
+**Installers, cross-platform macOS/VideoToolbox support, in-app updates, and chunked 4K speedups.**
+
+### Added
+
+- **Polished Windows NSIS installer & `.hveproj` file association**: Desktop and
+  Start Menu shortcuts, clean per-user install mode, refreshed Neon Studio app
+  icon across Windows (`.ico`) and macOS (`.icns`), and `.hveproj` double-click
+  and drag-and-drop project opening on launch.
+- **macOS `.dmg` & Apple VideoToolbox support**: Added `dmg` bundle configuration,
+  `tools/fetch-ffmpeg.sh` to bundle Apple Silicon / Intel macOS `ffmpeg` and
+  `ffprobe` sidecars, a cross-platform GitHub Actions release matrix
+  (`windows-latest` + `macos-latest`), and hardware-accelerated
+  `h264_videotoolbox` / `hevc_videotoolbox` encoding (plus VideoToolbox proxy
+  generation) with `hvc1` tagging for native QuickTime/iOS playback.
+- **Automatic in-app updates**: Background startup check and header *Updates*
+  button backed by the Tauri v2 `latest.json` GitHub Releases manifest, paired
+  with a Neon Studio *"Update available — Update & Restart"* banner and live
+  download progress bar.
+- **Drag media from bin to timeline** alongside click-to-append, making clip
+  ordering faster for large holiday cards.
+- **Speed / quality export presets**: *Fast*, *Balanced* (default), and
+  *High quality* presets tuned for NVENC, VideoToolbox, and CPU fallback.
+- **Reproducible 4K & VFR validation harness (`tools/bench-4k.ps1`)**:
+  Validates variable frame rate (VFR), mixed 24/30/60/120 fps timelines, and
+  rotated portrait footage end-to-end, and benchmarks 16-clip 4K30 chunked
+  exports across all presets.
+
+### Changed
+
+- **4-clip chunked export with 2× GPU concurrency**: Collapses a 16-clip
+  timeline from 31 separate jobs down to 4 chunks (run 2 in parallel on GPU)
+  plus one `-c:v copy` concat + music pass, cutting 4K export wall-clock time
+  dramatically while keeping peak RAM bounded.
+- **Neon Studio UI**: Deep dark studio surface, cyan/violet neon accents, GPU
+  status badge (`NVENC GPU` / `VideoToolbox GPU` / `CPU Mode`), and refined
+  export progress & preset cards.
+
 ## 0.2.0
 
 **Export now works on real projects.** 0.1.0 could not export anything past a

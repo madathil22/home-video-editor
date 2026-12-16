@@ -1,8 +1,14 @@
 name: Release
 
 # Tag a commit to cut a release:
-#   git tag v0.2.0 && git push origin v0.2.0
-# The installer is built from that tag and attached to a GitHub Release.
+#   git tag v0.3.0 && git push origin v0.3.0
+# Builds Windows NSIS (.exe) and macOS (.dmg) installers plus signed Tauri v2
+# auto-updater artifacts (.sig, .nsis.zip / .app.tar.gz, and latest.json).
+#
+# Required repository secret for signed in-app auto-updates:
+#   TAURI_SIGNING_PRIVATE_KEY          (from `npm run tauri signer generate`)
+# Optional secret (if the private key is passphrase-protected):
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 
 on:
   push:
@@ -11,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to build and release (e.g. v0.2.0)'
+        description: 'Tag to build and release (e.g. v0.3.0)'
         required: true
 
 permissions:
@@ -19,7 +25,20 @@ permissions:
 
 jobs:
   release:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+          - os: macos-latest
+            platform: macos
+            target: aarch64-apple-darwin
+            bundles: dmg,app
+
+    runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v4
@@ -32,45 +51,74 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: ${{ matrix.target }}
 
-      # ffmpeg/ffprobe are ~138 MB each and not committed, so restore them from
-      # cache or download the pinned build. The cache key is the fetch script
-      # itself, which is where the pinned version lives.
-      - name: Cache ffmpeg sidecars
-        id: ffmpeg-cache
+      # ffmpeg/ffprobe sidecars are ~138 MB each and not committed, so restore
+      # them from cache or download the pinned build per platform.
+      - name: Cache Windows ffmpeg sidecars
+        if: matrix.platform == 'windows'
+        id: ffmpeg-cache-win
         uses: actions/cache@v4
         with:
           path: src-tauri/binaries
-          key: ffmpeg-${{ runner.os }}-${{ hashFiles('tools/fetch-ffmpeg.ps1') }}
+          key: ffmpeg-win-${{ hashFiles('tools/fetch-ffmpeg.ps1') }}
 
-      - name: Fetch ffmpeg sidecars
-        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+      - name: Fetch Windows ffmpeg sidecars
+        if: matrix.platform == 'windows' && steps.ffmpeg-cache-win.outputs.cache-hit != 'true'
         run: .\tools\fetch-ffmpeg.ps1
         shell: pwsh
+
+      - name: Cache macOS ffmpeg sidecars
+        if: matrix.platform == 'macos'
+        id: ffmpeg-cache-mac
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/binaries
+          key: ffmpeg-mac-${{ matrix.target }}-${{ hashFiles('tools/fetch-ffmpeg.sh') }}
+
+      - name: Fetch macOS ffmpeg sidecars
+        if: matrix.platform == 'macos' && steps.ffmpeg-cache-mac.outputs.cache-hit != 'true'
+        run: bash ./tools/fetch-ffmpeg.sh --arch aarch64
 
       - run: npm ci
 
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test
+      - name: Frontend tests
+        run: npm test
+
+      - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Rust clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.event.inputs.tag || github.ref_name }}
           releaseName: 'Home Video Editor ${{ github.event.inputs.tag || github.ref_name }}'
           releaseBody: |
-            Download the `.exe` installer below and run it. ffmpeg and ffprobe
-            are bundled, so there is nothing else to install.
+            ### Downloads
+
+            - **Windows (x64)**: Download `Home Video Editor_*_x64-setup.exe` and run it.
+              If Windows SmartScreen warns about an unrecognized publisher, click **More info → Run anyway**.
+            - **macOS (Apple Silicon)**: Download `Home Video Editor_*_aarch64.dmg`, drag the app into **Applications**, and on first launch right-click → **Open** (or allow in **System Settings → Privacy & Security**).
+
+            ffmpeg and ffprobe are bundled in every installer — nothing else to install.
 
             See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)
             for what changed.
           releaseDraft: false
           prerelease: false
+          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
