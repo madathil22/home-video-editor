@@ -8,9 +8,23 @@ import { formatEta, formatTime } from "@/lib/format";
 import type {
   ExportDoneEvent,
   ExportPlan,
+  ExportPreset,
   ExportProgressEvent,
   ExportSettings,
 } from "@/types/project";
+import {
+  AlertCircleIcon,
+  CheckCircleIcon,
+  CrownIcon,
+  ExternalLinkIcon,
+  FolderIcon,
+  GaugeIcon,
+  RocketIcon,
+  TerminalIcon,
+  XIcon,
+  ZapIcon,
+} from "./Icons";
+import { Toggle } from "./Inspector/fields";
 
 const RESOLUTIONS = [
   { label: "4K UHD — 3840×2160", width: 3840, height: 2160, bitrate: 45 },
@@ -36,6 +50,7 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
     bitrateMbps: 45,
     audioBitrateKbps: 384,
     useNvdec: false,
+    preset: "balanced",
   }));
 
   const [plan, setPlan] = useState<ExportPlan | null>(null);
@@ -135,52 +150,125 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   }, [resolved.clips.length, settings.outputPath]);
 
   const busy = phase === "running";
+  const isHw = plan ? plan.hardware : Boolean(caps?.nvencH264);
+
+  const presetCards: {
+    id: ExportPreset;
+    title: string;
+    subtitle: string;
+    icon: React.ReactNode;
+  }[] = [
+    {
+      id: "fast",
+      title: "Fast",
+      subtitle: isHw ? "p4 · Quickest" : "veryfast · Quickest",
+      icon: <ZapIcon className="w-4 h-4 text-cyan-400" />,
+    },
+    {
+      id: "balanced",
+      title: "Balanced",
+      subtitle: isHw ? "p4 HQ · Recommended" : "fast · Recommended",
+      icon: <GaugeIcon className="w-4 h-4 text-sky-400" />,
+    },
+    {
+      id: "quality",
+      title: "High quality",
+      subtitle: isHw ? "p6 HQ · Maximum" : "medium · Maximum",
+      icon: <CrownIcon className="w-4 h-4 text-violet-400" />,
+    },
+  ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 grid place-items-center p-6">
-      <div className="w-[560px] max-h-full overflow-y-auto bg-panel border border-edge rounded-lg shadow-2xl">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-edge">
-          <h2 className="text-sm text-neutral-100">Export video</h2>
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm grid place-items-center p-6">
+      <div
+        className="w-[600px] max-h-full overflow-y-auto bg-panel/95 backdrop-blur-xl border border-edge rounded-2xl
+                   shadow-[0_25px_70px_-15px_rgba(0,0,0,0.95),0_0_50px_-18px_rgba(34,211,238,0.28)]
+                   animate-fade-in-up"
+      >
+        <div className="h-[2px] w-full bg-gradient-to-r from-cyan-400 via-sky-500 to-violet-500" />
+
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-edge">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400 to-violet-600
+                            grid place-items-center text-white shadow-neon-cyan">
+              <RocketIcon className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-white leading-tight">Export video</h2>
+              <p className="text-[11px] text-slate-400">Chunked GPU-accelerated MP4 pipeline</p>
+            </div>
+          </div>
           <button
-            className="text-neutral-500 hover:text-neutral-200 text-sm"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10
+                       disabled:opacity-35 disabled:pointer-events-none transition-colors"
             onClick={onClose}
             disabled={busy}
             title={busy ? "Cancel the export first" : "Close"}
           >
-            ✕
+            <XIcon className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="px-4 py-4 space-y-4">
+        <div className="px-5 py-4 space-y-4">
           <div>
-            <div className="text-[11px] uppercase tracking-wide text-neutral-500 mb-1.5">
-              Save to
-            </div>
+            <div className="label">Save to</div>
             <div className="flex gap-2">
               <input
                 readOnly
                 value={settings.outputPath}
-                placeholder="Choose a location…"
-                className="flex-1 bg-panelAlt border border-edge rounded px-2 py-1 text-xs
-                           text-neutral-300 truncate"
+                placeholder="Choose an output location…"
+                className="field flex-1 text-xs truncate font-mono"
               />
               <button
-                className="px-3 py-1 rounded bg-white/10 hover:bg-white/20 text-xs text-neutral-200
-                           disabled:opacity-40"
+                className="btn text-xs shrink-0"
                 onClick={() => void chooseOutput()}
                 disabled={busy}
               >
-                Browse…
+                <FolderIcon className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Browse…</span>
               </button>
             </div>
           </div>
 
+          <div>
+            <div className="label">Speed / quality preset</div>
+            <div className="grid grid-cols-3 gap-2">
+              {presetCards.map((card) => {
+                const active = settings.preset === card.id;
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => patch({ preset: card.id })}
+                    className={`text-left p-2.5 rounded-xl border transition-all duration-150
+                                disabled:opacity-45 disabled:pointer-events-none ${
+                                  active
+                                    ? "border-cyan-400 bg-gradient-to-br from-cyan-500/15 to-violet-500/15 shadow-neon-cyan text-white"
+                                    : "border-edge bg-panelAlt/60 hover:border-slate-600 text-slate-300"
+                                }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      {card.icon}
+                      {active && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,1)]" />
+                      )}
+                    </div>
+                    <div className="text-xs font-semibold leading-tight">{card.title}</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5 font-mono">
+                      {card.subtitle}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
-            <label className="text-[11px] text-neutral-500">
-              Resolution
+            <label className="text-[11px] text-slate-400">
+              <span className="label">Resolution</span>
               <select
-                className="mt-1 w-full bg-panelAlt border border-edge rounded px-2 py-1 text-xs
-                           text-neutral-200 disabled:opacity-40"
+                className="field text-xs"
                 value={`${settings.width}x${settings.height}`}
                 disabled={busy}
                 onChange={(e) => {
@@ -198,11 +286,10 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
               </select>
             </label>
 
-            <label className="text-[11px] text-neutral-500">
-              Frame rate
+            <label className="text-[11px] text-slate-400">
+              <span className="label">Frame rate</span>
               <select
-                className="mt-1 w-full bg-panelAlt border border-edge rounded px-2 py-1 text-xs
-                           text-neutral-200 disabled:opacity-40"
+                className="field text-xs"
                 value={settings.fps}
                 disabled={busy}
                 onChange={(e) => patch({ fps: Number(e.target.value) })}
@@ -215,11 +302,10 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
               </select>
             </label>
 
-            <label className="text-[11px] text-neutral-500">
-              Codec
+            <label className="text-[11px] text-slate-400">
+              <span className="label">Codec</span>
               <select
-                className="mt-1 w-full bg-panelAlt border border-edge rounded px-2 py-1 text-xs
-                           text-neutral-200 disabled:opacity-40"
+                className="field text-xs"
                 value={settings.codec}
                 disabled={busy}
                 onChange={(e) => patch({ codec: e.target.value as "h264" | "hevc" })}
@@ -231,9 +317,9 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
               </select>
             </label>
 
-            <label className="text-[11px] text-neutral-500">
-              Target bitrate
-              <div className="mt-1 flex items-center gap-2">
+            <div className="text-[11px] text-slate-400">
+              <span className="label">Target bitrate</span>
+              <div className="mt-1.5 flex items-center gap-2">
                 <input
                   type="range"
                   min={8}
@@ -244,63 +330,80 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
                   onChange={(e) => patch({ bitrateMbps: Number(e.target.value) })}
                   className="flex-1"
                 />
-                <span className="text-xs text-neutral-300 tabular-nums w-14 text-right">
+                <span className="px-2 py-0.5 rounded-md bg-[#090c13] border border-edge
+                                 text-[11px] font-mono text-cyan-300 tabular-nums w-16 text-center">
                   {settings.bitrateMbps} Mb/s
                 </span>
               </div>
-            </label>
+            </div>
           </div>
 
-          <label className="flex items-center gap-2 text-[11px] text-neutral-500">
-            <input
-              type="checkbox"
+          <div className="rounded-xl bg-panelAlt/50 border border-edge/80 px-3 py-2.5">
+            <Toggle
               checked={settings.useNvdec}
               disabled={busy}
-              onChange={(e) => patch({ useNvdec: e.target.checked })}
-              className="accent-accent"
+              onChange={(v) => patch({ useNvdec: v })}
+              label="Decode on GPU (NVDEC) — faster on some systems, slower on others"
             />
-            Decode on the GPU too (faster on some systems, slower on others — try both)
-          </label>
+          </div>
 
-          <div className="rounded bg-panelAlt border border-edge px-3 py-2 text-[11px] space-y-1">
-            <div className="flex justify-between text-neutral-400">
-              <span>Length</span>
-              <span className="tabular-nums">{formatTime(resolved.totalDuration)}</span>
-            </div>
-            <div className="flex justify-between text-neutral-400">
-              <span>Encoder</span>
-              <span className={plan?.hardware ? "text-emerald-400/90" : "text-amber-400/90"}>
-                {plan ? `${plan.encoder}${plan.hardware ? " (GPU)" : " (CPU)"}` : "…"}
+          <div className="rounded-xl bg-[#090c13] border border-edge px-3.5 py-2.5 text-[11px] space-y-1.5">
+            <div className="flex justify-between items-center text-slate-400">
+              <span>Timeline length</span>
+              <span className="font-mono text-slate-200 tabular-nums">
+                {formatTime(resolved.totalDuration)}
               </span>
+            </div>
+            <div className="flex justify-between items-center text-slate-400">
+              <span>Encoder</span>
+              {plan ? (
+                <span
+                  className={`px-2 py-0.5 rounded-full border font-mono text-[10px] font-medium ${
+                    plan.hardware
+                      ? "bg-emerald-500/10 border-emerald-400/30 text-emerald-300"
+                      : "bg-amber-500/10 border-amber-400/30 text-amber-300"
+                  }`}
+                >
+                  {plan.encoder}
+                  {plan.hardware ? " (GPU)" : " (CPU)"}
+                </span>
+              ) : (
+                <span className="text-slate-500">…</span>
+              )}
             </div>
             {plan && (
               <button
-                className="text-accent hover:underline"
+                className="inline-flex items-center gap-1.5 text-cyan-400 hover:text-cyan-300 pt-0.5 transition-colors"
                 onClick={() => setShowCommand((v) => !v)}
               >
-                {showCommand ? "Hide" : "Show"} ffmpeg command
+                <TerminalIcon className="w-3.5 h-3.5" />
+                <span>{showCommand ? "Hide" : "Show"} ffmpeg command</span>
               </button>
             )}
             {showCommand && plan && (
-              <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all
-                              text-[10px] text-neutral-500 leading-relaxed">
+              <pre className="mt-1.5 max-h-36 overflow-auto whitespace-pre-wrap break-all
+                              rounded-lg bg-black/50 border border-edge p-2.5 font-mono
+                              text-[10px] text-slate-400 leading-relaxed">
                 {plan.commandPreview}
               </pre>
             )}
           </div>
 
           {phase === "running" && (
-            <div className="space-y-1.5">
-              <div className="h-2 rounded bg-panelAlt overflow-hidden">
+            <div className="rounded-xl bg-panelAlt/70 border border-cyan-400/30 p-3 space-y-2">
+              <div className="relative h-2.5 rounded-full bg-[#070a12] border border-edge overflow-hidden">
                 <div
-                  className="h-full bg-accent transition-[width] duration-200"
+                  className="relative h-full rounded-full bg-gradient-to-r from-cyan-400 via-sky-500 to-violet-500
+                             shadow-neon-cyan transition-[width] duration-200 overflow-hidden"
                   style={{ width: `${pct}%` }}
-                />
+                >
+                  <div className="absolute inset-0 w-1/2 bg-gradient-to-r from-transparent via-white/35 to-transparent animate-shimmer" />
+                </div>
               </div>
-              <div className="flex justify-between text-[11px] text-neutral-500 tabular-nums">
+              <div className="flex justify-between text-[11px] text-slate-400 font-mono tabular-nums">
                 <span>
-                  {pct}% · {formatTime(progress?.outTime ?? 0)} of{" "}
-                  {formatTime(resolved.totalDuration)}
+                  <span className="text-cyan-300 font-semibold">{pct}%</span> ·{" "}
+                  {formatTime(progress?.outTime ?? 0)} / {formatTime(resolved.totalDuration)}
                 </span>
                 <span>
                   {progress?.speed ? `${progress.speed.toFixed(2)}x · ` : ""}
@@ -313,60 +416,68 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
           )}
 
           {phase === "done" && (
-            <div className="rounded bg-emerald-900/30 border border-emerald-700/50 px-3 py-2
-                            text-xs text-emerald-200 flex items-center justify-between gap-3">
-              <span className="truncate">Export finished.</span>
+            <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/35 shadow-neon-emerald
+                            px-3.5 py-2.5 text-xs text-emerald-200 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <CheckCircleIcon className="w-4 h-4 text-emerald-400" />
+                <span className="truncate font-medium">Export finished successfully.</span>
+              </div>
               <button
-                className="shrink-0 text-emerald-300 hover:underline"
+                className="shrink-0 inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-200 font-medium"
                 onClick={() => finishedPath && void revealItemInDir(finishedPath)}
               >
-                Show in Explorer
+                <span>Show in Explorer</span>
+                <ExternalLinkIcon className="w-3.5 h-3.5" />
               </button>
             </div>
           )}
 
           {phase === "error" && error && (
-            <div className="rounded bg-red-950/50 border border-red-800/60 px-3 py-2">
-              <div className="text-xs text-red-300 mb-1">Export failed</div>
-              <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all text-[10px]
-                              text-red-200/80 leading-relaxed">
+            <div className="rounded-xl bg-rose-500/10 border border-rose-500/40 px-3.5 py-2.5 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-rose-300">
+                <AlertCircleIcon className="w-4 h-4 text-rose-400" />
+                <span>Export failed</span>
+              </div>
+              <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all font-mono text-[10px]
+                              text-rose-200/85 leading-relaxed">
                 {error}
               </pre>
             </div>
           )}
 
           {phase === "idle" && blockers.length > 0 && (
-            <ul className="text-[11px] text-amber-400/90 space-y-0.5">
+            <ul className="text-[11px] text-amber-300/90 space-y-1">
               {blockers.map((b) => (
-                <li key={b}>• {b}</li>
+                <li key={b} className="flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                  <span>{b}</span>
+                </li>
               ))}
             </ul>
           )}
         </div>
 
-        <div className="flex justify-end gap-2 px-4 py-3 border-t border-edge">
+        <div className="flex justify-end gap-2 px-5 py-3.5 border-t border-edge bg-panelAlt/40">
           {busy ? (
             <button
-              className="px-4 py-1.5 rounded bg-red-900/50 hover:bg-red-900/80 text-xs text-red-200"
+              className="px-4 py-1.5 rounded-lg bg-rose-500/20 border border-rose-500/40
+                         hover:bg-rose-500/35 text-xs font-medium text-rose-200 transition-colors"
               onClick={() => void cancel()}
             >
               Cancel export
             </button>
           ) : (
             <>
-              <button
-                className="px-4 py-1.5 rounded bg-white/5 hover:bg-white/10 text-xs text-neutral-300"
-                onClick={onClose}
-              >
+              <button className="btn-ghost text-xs" onClick={onClose}>
                 Close
               </button>
               <button
-                className="px-4 py-1.5 rounded bg-accent hover:brightness-110 text-xs text-white
-                           disabled:opacity-40 disabled:hover:brightness-100"
+                className="btn-primary text-xs"
                 onClick={() => void start()}
                 disabled={resolved.clips.length === 0}
               >
-                {phase === "done" ? "Export again" : "Start export"}
+                <RocketIcon className="w-3.5 h-3.5" />
+                <span>{phase === "done" ? "Export again" : "Start export"}</span>
               </button>
             </>
           )}

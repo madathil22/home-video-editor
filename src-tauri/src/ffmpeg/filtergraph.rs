@@ -4,6 +4,19 @@ use serde::{Deserialize, Serialize};
 use super::caps::Capabilities;
 use crate::project::{MusicTrack, Project, ResolvedTimeline};
 
+/// Speed/quality preset controlling encoder tuning flags.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ExportPreset {
+    /// Quickest export: NVENC `p4` without lookahead/AQ overhead (`veryfast` on CPU).
+    Fast,
+    /// Good speed with HQ tuning: NVENC `p4 -tune hq` with lookahead & AQ (`fast` on CPU).
+    #[default]
+    Balanced,
+    /// Highest quality, slowest: NVENC `p6 -tune hq` with lookahead & AQ (`medium` on CPU).
+    Quality,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportSettings {
@@ -20,6 +33,9 @@ pub struct ExportSettings {
     /// Decode with NVDEC. Frames still round-trip to system memory for the CPU
     /// `xfade`, so this is a measured win rather than an assumed one.
     pub use_nvdec: bool,
+    /// Speed/quality encoder preset (defaults to `Balanced` when omitted).
+    #[serde(default)]
+    pub preset: ExportPreset,
 }
 
 impl Default for ExportSettings {
@@ -34,6 +50,7 @@ impl Default for ExportSettings {
             bitrate_mbps: 45,
             audio_bitrate_kbps: 384,
             use_nvdec: false,
+            preset: ExportPreset::Balanced,
         }
     }
 }
@@ -93,20 +110,22 @@ pub fn video_encoder_args(caps: &Capabilities, settings: &ExportSettings, fps: f
     args.push(encoder.into());
 
     if caps.uses_hardware(prefer_hevc) {
-        // NVIDIA's latency-tolerant high-quality template.
+        let nvenc_preset = match settings.preset {
+            ExportPreset::Fast | ExportPreset::Balanced => "p4",
+            ExportPreset::Quality => "p6",
+        };
+        let profile = if prefer_hevc { "main" } else { "high" };
+
+        args.push("-preset".into());
+        args.push(nvenc_preset.into());
+        if !matches!(settings.preset, ExportPreset::Fast) {
+            args.push("-tune".into());
+            args.push("hq".into());
+        }
         args.extend(
-            [
-                "-preset",
-                "p6",
-                "-tune",
-                "hq",
-                "-rc",
-                "vbr",
-                "-profile:v",
-                "high",
-            ]
-            .iter()
-            .map(|s| s.to_string()),
+            ["-rc", "vbr", "-profile:v", profile]
+                .iter()
+                .map(|s| s.to_string()),
         );
         args.push("-cq".into());
         args.push(settings.quality.to_string());
@@ -116,30 +135,38 @@ pub fn video_encoder_args(caps: &Capabilities, settings: &ExportSettings, fps: f
         args.push(format!("{}M", (settings.bitrate_mbps as f64 * 1.5) as u32));
         args.push("-bufsize".into());
         args.push(format!("{}M", settings.bitrate_mbps * 3));
-        args.push("-bf".into());
-        args.push("3".into());
-        if caps.b_ref_mode {
-            args.push("-b_ref_mode".into());
-            args.push("middle".into());
+
+        if !matches!(settings.preset, ExportPreset::Fast) {
+            args.push("-bf".into());
+            args.push("3".into());
+            if caps.b_ref_mode {
+                args.push("-b_ref_mode".into());
+                args.push("middle".into());
+            }
+            args.extend(
+                [
+                    "-rc-lookahead",
+                    "20",
+                    "-spatial-aq",
+                    "1",
+                    "-aq-strength",
+                    "8",
+                    "-temporal-aq",
+                    "1",
+                ]
+                .iter()
+                .map(|s| s.to_string()),
+            );
         }
-        args.extend(
-            [
-                "-rc-lookahead",
-                "20",
-                "-spatial-aq",
-                "1",
-                "-aq-strength",
-                "8",
-                "-temporal-aq",
-                "1",
-            ]
-            .iter()
-            .map(|s| s.to_string()),
-        );
     } else {
         // Software fallback keeps the export working without a usable NVENC.
+        let sw_preset = match settings.preset {
+            ExportPreset::Fast => "veryfast",
+            ExportPreset::Balanced => "fast",
+            ExportPreset::Quality => "medium",
+        };
         args.push("-preset".into());
-        args.push("medium".into());
+        args.push(sw_preset.into());
         args.push("-crf".into());
         args.push(settings.quality.to_string());
     }
@@ -783,5 +810,113 @@ mod tests {
         let g = graph_of(&built.args);
         assert!(g.contains("duration=0.75"), "{g}");
         assert!(g.contains("acrossfade=d=0.75"), "{g}");
+    }
+
+    #[test]
+    fn nvenc_presets_map_to_expected_flags() {
+        let caps = hw_caps();
+
+        let fast = video_encoder_args(
+            &caps,
+            &ExportSettings {
+                preset: ExportPreset::Fast,
+                ..Default::default()
+            },
+            30.0,
+        );
+        let p = fast.iter().position(|a| a == "-preset").unwrap();
+        assert_eq!(fast[p + 1], "p4");
+        assert!(!fast.iter().any(|a| a == "-tune"));
+        assert!(!fast.iter().any(|a| a == "-rc-lookahead"));
+        assert!(!fast.iter().any(|a| a == "-spatial-aq"));
+        assert!(!fast.iter().any(|a| a == "-temporal-aq"));
+        assert!(!fast.iter().any(|a| a == "-b_ref_mode"));
+
+        let balanced = video_encoder_args(
+            &caps,
+            &ExportSettings {
+                preset: ExportPreset::Balanced,
+                ..Default::default()
+            },
+            30.0,
+        );
+        let p = balanced.iter().position(|a| a == "-preset").unwrap();
+        assert_eq!(balanced[p + 1], "p4");
+        assert!(balanced.iter().any(|a| a == "-tune"));
+        assert!(balanced.iter().any(|a| a == "-rc-lookahead"));
+        assert!(balanced.iter().any(|a| a == "-spatial-aq"));
+        assert!(balanced.iter().any(|a| a == "-b_ref_mode"));
+
+        let quality = video_encoder_args(
+            &caps,
+            &ExportSettings {
+                preset: ExportPreset::Quality,
+                ..Default::default()
+            },
+            30.0,
+        );
+        let p = quality.iter().position(|a| a == "-preset").unwrap();
+        assert_eq!(quality[p + 1], "p6");
+        assert!(quality.iter().any(|a| a == "-tune"));
+        assert!(quality.iter().any(|a| a == "-rc-lookahead"));
+        assert!(quality.iter().any(|a| a == "-b_ref_mode"));
+    }
+
+    #[test]
+    fn hevc_uses_main_profile_and_h264_uses_high_profile() {
+        let caps = hw_caps();
+        let h264 = video_encoder_args(&caps, &ExportSettings::default(), 30.0);
+        let idx = h264.iter().position(|a| a == "-profile:v").unwrap();
+        assert_eq!(h264[idx + 1], "high");
+
+        let hevc = video_encoder_args(
+            &caps,
+            &ExportSettings {
+                codec: "hevc".into(),
+                ..Default::default()
+            },
+            30.0,
+        );
+        let idx = hevc.iter().position(|a| a == "-profile:v").unwrap();
+        assert_eq!(hevc[idx + 1], "main");
+    }
+
+    #[test]
+    fn software_fallback_maps_all_three_presets() {
+        let caps = Capabilities::default();
+        for (preset, expected) in [
+            (ExportPreset::Fast, "veryfast"),
+            (ExportPreset::Balanced, "fast"),
+            (ExportPreset::Quality, "medium"),
+        ] {
+            let args = video_encoder_args(
+                &caps,
+                &ExportSettings {
+                    preset,
+                    ..Default::default()
+                },
+                30.0,
+            );
+            let idx = args.iter().position(|a| a == "-preset").unwrap();
+            assert_eq!(args[idx + 1], expected);
+            assert!(args.iter().any(|a| a == "-crf"));
+        }
+    }
+
+    #[test]
+    fn export_settings_defaults_preset_to_balanced_when_omitted_in_json() {
+        let json = r#"{
+            "outputPath": "out.mp4",
+            "width": 3840,
+            "height": 2160,
+            "fps": 30.0,
+            "codec": "h264",
+            "quality": 19,
+            "bitrateMbps": 45,
+            "audioBitrateKbps": 384,
+            "useNvdec": false
+        }"#;
+        let parsed: ExportSettings = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.preset, ExportPreset::Balanced);
     }
 }

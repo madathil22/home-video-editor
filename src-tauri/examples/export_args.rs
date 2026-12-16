@@ -1,9 +1,12 @@
 //! Dev tool: print the ffmpeg commands a project would export with.
 //!
-//! Two modes:
+//! Three modes:
 //!
 //! ```text
-//! # the segmented plan the app actually runs
+//! # the chunked plan the app actually runs (4 clips per chunk)
+//! cargo run --example export_args -- project.json out.mp4 --chunks <workdir> [--preset fast|balanced|quality]
+//!
+//! # the legacy one-segment-per-job plan
 //! cargo run --example export_args -- project.json out.mp4 --segments <workdir>
 //!
 //! # the legacy single-graph command, for inspecting one whole filtergraph
@@ -14,8 +17,11 @@
 //! back to ffmpeg without re-quoting the filtergraph.
 
 use hve_lib::ffmpeg::caps::Capabilities;
-use hve_lib::ffmpeg::filtergraph::{build_export_args, ExportSettings};
-use hve_lib::ffmpeg::segmented::{concat_args, concat_list, plan_segments, segment_args};
+use hve_lib::ffmpeg::filtergraph::{build_export_args, ExportPreset, ExportSettings};
+use hve_lib::ffmpeg::segmented::{
+    chunk_args, concat_args, concat_list, plan_chunks, plan_segments, segment_args,
+    DEFAULT_CHUNK_SIZE,
+};
 use hve_lib::project::{resolve_timeline, Project};
 
 fn main() {
@@ -26,6 +32,17 @@ fn main() {
     let output = args.get(1).cloned().unwrap_or_else(|| "out.mp4".into());
     let cpu = args.iter().any(|a| a == "--cpu");
     let hevc = args.iter().any(|a| a == "--hevc");
+    let preset = args
+        .iter()
+        .position(|a| a == "--preset")
+        .and_then(|i| args.get(i + 1))
+        .map(|v| match v.to_ascii_lowercase().as_str() {
+            "fast" => ExportPreset::Fast,
+            "balanced" => ExportPreset::Balanced,
+            "quality" => ExportPreset::Quality,
+            other => panic!("unknown preset `{other}` (expected fast, balanced, or quality)"),
+        })
+        .unwrap_or_default();
 
     let json = std::fs::read_to_string(project_path).expect("could not read the project file");
     let project: Project = serde_json::from_str(&json).expect("project file is not valid JSON");
@@ -45,10 +62,51 @@ fn main() {
         height: project.settings.height,
         fps: project.settings.fps,
         codec: if hevc { "hevc".into() } else { "h264".into() },
+        preset,
         ..Default::default()
     };
 
     let resolved = resolve_timeline(&project);
+
+    // Chunked mode: write one `.args` + `.graph` file per 4-clip chunk plus the
+    // concat pass, matching what the app actually runs.
+    if let Some(i) = args.iter().position(|a| a == "--chunks") {
+        let dir = args.get(i + 1).expect("--chunks needs a directory");
+        std::fs::create_dir_all(dir).expect("could not create the working directory");
+
+        let chunks =
+            plan_chunks(&project, &resolved, DEFAULT_CHUNK_SIZE).expect("could not plan chunks");
+        let mut paths = Vec::new();
+
+        for (n, chunk) in chunks.iter().enumerate() {
+            let chunk_path = format!("{dir}\\chunk{n:05}.mkv");
+            let graph_path = format!("{dir}\\chunk{n:05}.graph");
+            let mut built = chunk_args(&project, &resolved, chunk, &caps, &settings, &chunk_path)
+                .expect("could not build a chunk");
+            if let Some(graph) = built.use_filter_script(&graph_path) {
+                std::fs::write(&graph_path, graph).expect("could not write chunk filtergraph");
+            }
+            std::fs::write(format!("{dir}\\chunk{n:05}.args"), built.args.join("\n"))
+                .expect("could not write the chunk args");
+            paths.push(chunk_path);
+        }
+
+        let list_path = format!("{dir}\\chunks.txt");
+        std::fs::write(&list_path, concat_list(&paths)).expect("could not write the list");
+
+        let c = concat_args(&project, &settings, &list_path, resolved.total_duration);
+        std::fs::write(format!("{dir}\\concat.args"), c.join("\n"))
+            .expect("could not write the concat args");
+
+        eprintln!(
+            "total duration: {:.3}s, {} chunks ({:?})",
+            resolved.total_duration,
+            chunks.len(),
+            preset
+        );
+        println!("{}", chunks.len());
+        return;
+    }
 
     // Segmented mode: write one `.args` file per segment plus the concat pass,
     // so a shell can run the whole plan in order.

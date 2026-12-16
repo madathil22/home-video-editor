@@ -1,6 +1,7 @@
 import { useEditor } from "@/state/projectStore";
 import { formatTime } from "@/lib/format";
 import { chooseMusic } from "@/lib/music";
+import { MusicIcon, TrashIcon } from "../Icons";
 import { NumberField, Row, Section, Slider, Toggle } from "./fields";
 
 export default function MusicInspector() {
@@ -11,13 +12,16 @@ export default function MusicInspector() {
 
   if (!music) {
     return (
-      <Section title="Background music">
+      <Section
+        title="Background music"
+        icon={<MusicIcon className="w-3.5 h-3.5 text-emerald-400" />}
+      >
         <button
-          className="w-full text-xs px-2 py-1.5 rounded bg-white/5 hover:bg-white/10
-                     text-neutral-300"
+          className="btn w-full text-xs border-emerald-500/30 hover:border-emerald-400/55"
           onClick={() => void chooseMusic()}
         >
-          Choose a track…
+          <MusicIcon className="w-3.5 h-3.5 text-emerald-400" />
+          <span>Choose a track…</span>
         </button>
       </Section>
     );
@@ -29,17 +33,25 @@ export default function MusicInspector() {
   return (
     <Section
       title="Background music"
+      icon={<MusicIcon className="w-3.5 h-3.5 text-emerald-400" />}
       action={
-        <button className="text-[11px] text-red-400 hover:text-red-300" onClick={() => setMusic(null)}>
-          Remove
+        <button
+          className="inline-flex items-center gap-1 text-[11px] text-rose-400 hover:text-rose-300 transition-colors"
+          onClick={() => setMusic(null)}
+        >
+          <TrashIcon className="w-3 h-3" />
+          <span>Remove</span>
         </button>
       }
     >
-      <div className="text-xs text-neutral-300 truncate" title={music.path}>
-        ♪ {music.fileName}
-      </div>
-      <div className="text-[11px] text-neutral-600">
-        {formatTime(music.duration)} · timeline is {formatTime(total)}
+      <div className="rounded-lg bg-emerald-500/[0.08] border border-emerald-400/25 px-2.5 py-2 space-y-0.5">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-200 truncate" title={music.path}>
+          <MusicIcon className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="truncate">{music.fileName}</span>
+        </div>
+        <div className="text-[10px] font-mono text-emerald-300/70">
+          {formatTime(music.duration)} · timeline {formatTime(total)}
+        </div>
       </div>
 
       <Row label="Volume">
@@ -50,7 +62,7 @@ export default function MusicInspector() {
           step={0.01}
           onChange={(v) => updateMusic({ volume: v })}
         />
-        <span className="w-10 text-right text-xs text-neutral-400 tabular-nums">
+        <span className="w-10 text-right text-xs font-mono text-cyan-300 tabular-nums">
           {Math.round(music.volume * 100)}%
         </span>
       </Row>
@@ -93,7 +105,7 @@ export default function MusicInspector() {
       />
 
       {short && (
-        <p className="text-[11px] text-amber-400/90 leading-snug">
+        <p className="rounded-lg bg-amber-500/10 border border-amber-400/30 px-2.5 py-1.5 text-[11px] text-amber-300 leading-snug">
           The track runs out {formatTime(total - available)} before the video ends. Turn on looping
           or pick a longer track.
         </p>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEditor } from "@/state/projectStore";
+import { FilmIcon } from "../Icons";
 import TransportControls from "./TransportControls";
 
 /** How far a video may drift from the timeline clock before we re-seek it. */
@@ -219,12 +220,14 @@ export default function PreviewPlayer() {
   }, [resolved.clips.length, isPlaying, setPlaying]);
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-[#0c0e11]">
-      <div className="flex-1 min-h-0 p-3">
+    <div className="flex flex-col h-full min-h-0 bg-canvas/75 relative">
+      <div className="flex-1 min-h-0 p-3.5 relative">
         {/* The stage fills the pane and the videos letterbox inside it. Sizing a
             box by aspect-ratio instead would overflow, because a percentage
             max-height has nothing definite to resolve against here. */}
-        <div className="relative w-full h-full bg-black shadow-lg overflow-hidden">
+        <div className="relative w-full h-full rounded-xl bg-black border border-white/10
+                        shadow-[0_20px_50px_-12px_rgba(0,0,0,0.95),0_0_40px_-15px_rgba(34,211,238,0.2)]
+                        overflow-hidden">
           <video
             ref={videoA}
             className="absolute inset-0 w-full h-full object-contain transition-none"
@@ -239,9 +242,36 @@ export default function PreviewPlayer() {
             preload="auto"
             playsInline
           />
+
+          {resolved.clips.length > 0 && (
+            <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2
+                            px-2.5 py-1 rounded-full bg-panel/75 backdrop-blur-md border border-white/10
+                            text-[10px] font-mono text-slate-300">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isPlaying
+                    ? "bg-rose-500 shadow-neon-rose animate-pulse"
+                    : "bg-cyan-400/70"
+                }`}
+              />
+              <span>
+                {project.settings.width}×{project.settings.height} · {project.settings.fps}fps
+              </span>
+            </div>
+          )}
+
           {resolved.clips.length === 0 && (
-            <div className="absolute inset-0 grid place-items-center text-neutral-600 text-sm">
-              Nothing on the timeline yet
+            <div className="absolute inset-0 studio-grid grid place-items-center">
+              <div className="flex flex-col items-center gap-2.5 text-center px-6">
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-cyan-500/20 to-violet-500/20
+                                border border-cyan-400/30 shadow-neon-cyan grid place-items-center text-cyan-300">
+                  <FilmIcon className="w-6 h-6" />
+                </div>
+                <div className="text-sm font-medium text-slate-200">Your stage is ready</div>
+                <div className="text-xs text-slate-500">
+                  Drag clips from the Media Bin or drop files onto the window
+                </div>
+              </div>
             </div>
           )}
           <audio

@@ -1,5 +1,6 @@
 import { useEditor } from "@/state/projectStore";
 import { CURATED_TRANSITIONS } from "@/types/project";
+import { RotateCcwIcon, WandIcon } from "../Icons";
 import { NumberField, Row, Section, Toggle } from "./fields";
 
 export default function TransitionInspector() {
@@ -30,16 +31,20 @@ export default function TransitionInspector() {
   return (
     <Section
       title={`Boundary ${index + 1}`}
+      icon={<WandIcon className="w-3.5 h-3.5 text-violet-400" />}
       action={
         override ? (
           <button
-            className="text-[11px] text-accent hover:underline"
+            className="inline-flex items-center gap-1 text-[11px] text-cyan-400 hover:text-cyan-300 transition-colors"
             onClick={() => clearBoundaryOverride(boundary.afterClipId)}
           >
-            Use default
+            <RotateCcwIcon className="w-3 h-3" />
+            <span>Use default</span>
           </button>
         ) : (
-          <span className="text-[11px] text-neutral-600">using default</span>
+          <span className="px-1.5 py-0.5 rounded bg-panelAlt text-[10px] text-slate-500">
+            default
+          </span>
         )
       }
     >
@@ -53,8 +58,7 @@ export default function TransitionInspector() {
         <>
           <Row label="Transition">
             <select
-              className="flex-1 bg-panelAlt border border-edge rounded px-1.5 py-0.5 text-xs
-                         text-neutral-200 focus:outline-none focus:border-accent"
+              className="field py-1 px-2 text-xs"
               value={kind}
               onChange={(e) => setBoundaryOverride(boundary.afterClipId, { kind: e.target.value })}
             >
@@ -80,12 +84,12 @@ export default function TransitionInspector() {
       )}
 
       {boundary.demotedToCut && (
-        <p className="text-[11px] text-amber-400/90 leading-snug">
+        <p className="rounded-lg bg-amber-500/10 border border-amber-400/30 px-2.5 py-1.5 text-[11px] text-amber-300 leading-snug">
           These clips are too short for a transition, so this boundary exports as a hard cut.
         </p>
       )}
       {boundary.clamped && !boundary.demotedToCut && (
-        <p className="text-[11px] text-amber-400/90 leading-snug">
+        <p className="rounded-lg bg-amber-500/10 border border-amber-400/30 px-2.5 py-1.5 text-[11px] text-amber-300 leading-snug">
           Shortened to {boundary.transition?.duration.toFixed(2)}s so it fits between these clips.
         </p>
       )}

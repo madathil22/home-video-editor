@@ -1,5 +1,15 @@
 import { useEditor } from "@/state/projectStore";
 import { formatTimePrecise } from "@/lib/format";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  FastForwardIcon,
+  PauseIcon,
+  PlayIcon,
+  RewindIcon,
+  SkipBackIcon,
+  SkipForwardIcon,
+} from "../Icons";
 
 function Btn({
   onClick,
@@ -14,8 +24,8 @@ function Btn({
 }) {
   return (
     <button
-      className="px-2 py-1 rounded text-neutral-300 hover:bg-white/10 disabled:opacity-30
-                 disabled:hover:bg-transparent text-sm leading-none"
+      className="p-1.5 rounded-full text-slate-300 hover:text-white hover:bg-white/10
+                 disabled:opacity-30 disabled:pointer-events-none active:scale-95 transition-all"
       onClick={onClick}
       title={title}
       disabled={disabled}
@@ -50,41 +60,58 @@ export default function TransportControls() {
   };
 
   return (
-    <div className="shrink-0 border-t border-edge px-3 py-1.5 flex items-center gap-1">
-      <Btn onClick={() => seek(0)} title="Go to start (Home)" disabled={empty}>
-        ⏮
-      </Btn>
-      <Btn onClick={prevBoundary} title="Previous clip" disabled={empty}>
-        ◀◀
-      </Btn>
-      <Btn onClick={() => seek(playhead - frame)} title="Back one frame (←)" disabled={empty}>
-        ◀
-      </Btn>
-      <button
-        className="px-3 py-1 rounded bg-white/10 hover:bg-white/20 text-neutral-100
-                   disabled:opacity-30 text-sm leading-none"
-        onClick={() => setPlaying(!isPlaying)}
-        title="Play / pause (Space)"
-        disabled={empty}
-      >
-        {isPlaying ? "❚❚" : "▶"}
-      </button>
-      <Btn onClick={() => seek(playhead + frame)} title="Forward one frame (→)" disabled={empty}>
-        ▶
-      </Btn>
-      <Btn onClick={nextBoundary} title="Next clip" disabled={empty}>
-        ▶▶
-      </Btn>
-      <Btn onClick={() => seek(total)} title="Go to end (End)" disabled={empty}>
-        ⏭
-      </Btn>
+    <div className="shrink-0 border-t border-edge bg-panel/90 backdrop-blur-md px-4 py-2 flex items-center justify-between gap-3">
+      <div className="hidden lg:flex items-center gap-1.5 text-[11px] text-slate-500 min-w-[140px]">
+        <kbd className="px-1.5 py-0.5 rounded bg-panelAlt border border-edge font-mono text-[10px] text-slate-400">
+          Space
+        </kbd>
+        <span>Play</span>
+        <span className="text-slate-700">·</span>
+        <kbd className="px-1.5 py-0.5 rounded bg-panelAlt border border-edge font-mono text-[10px] text-slate-400">
+          ←/→
+        </kbd>
+        <span>Step</span>
+      </div>
 
-      <div className="flex-1" />
+      <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-panelAlt/90 border border-edge shadow-inner mx-auto">
+        <Btn onClick={() => seek(0)} title="Go to start (Home)" disabled={empty}>
+          <SkipBackIcon className="w-3.5 h-3.5" />
+        </Btn>
+        <Btn onClick={prevBoundary} title="Previous clip" disabled={empty}>
+          <RewindIcon className="w-3.5 h-3.5" />
+        </Btn>
+        <Btn onClick={() => seek(playhead - frame)} title="Back one frame (←)" disabled={empty}>
+          <ChevronLeftIcon className="w-4 h-4" />
+        </Btn>
+        <button
+          className="mx-1 w-9 h-9 rounded-full grid place-items-center text-white
+                     bg-gradient-to-br from-cyan-400 via-sky-500 to-violet-600
+                     border border-cyan-300/40 shadow-neon-cyan
+                     hover:brightness-110 active:scale-95
+                     disabled:opacity-30 disabled:shadow-none disabled:pointer-events-none transition-all"
+          onClick={() => setPlaying(!isPlaying)}
+          title="Play / pause (Space)"
+          disabled={empty}
+        >
+          {isPlaying ? <PauseIcon className="w-4 h-4" /> : <PlayIcon className="w-4 h-4 ml-0.5" />}
+        </button>
+        <Btn onClick={() => seek(playhead + frame)} title="Forward one frame (→)" disabled={empty}>
+          <ChevronRightIcon className="w-4 h-4" />
+        </Btn>
+        <Btn onClick={nextBoundary} title="Next clip" disabled={empty}>
+          <FastForwardIcon className="w-3.5 h-3.5" />
+        </Btn>
+        <Btn onClick={() => seek(total)} title="Go to end (End)" disabled={empty}>
+          <SkipForwardIcon className="w-3.5 h-3.5" />
+        </Btn>
+      </div>
 
-      <span className="text-xs tabular-nums text-neutral-400">
-        {formatTimePrecise(playhead)}
-        <span className="text-neutral-600"> / {formatTimePrecise(total)}</span>
-      </span>
+      <div className="min-w-[140px] flex justify-end">
+        <span className="font-mono text-xs tabular-nums px-2.5 py-1 rounded-lg bg-[#070a12] border border-edge shadow-inner">
+          <span className="text-cyan-300">{formatTimePrecise(playhead)}</span>
+          <span className="text-slate-600"> / {formatTimePrecise(total)}</span>
+        </span>
+      </div>
     </div>
   );
 }

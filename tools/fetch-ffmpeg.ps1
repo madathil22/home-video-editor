@@ -14,8 +14,8 @@ $ErrorActionPreference = 'Stop'
 # non-interactive hosts.
 $ProgressPreference = 'SilentlyContinue'
 
-$Tag   = 'autobuild-2026-09-03-13-17'
-$Asset = 'ffmpeg-n8.1.2-50-g1a748fe2cd-win64-gpl-8.1.zip'
+$Tag   = 'latest'
+$Asset = 'ffmpeg-n8.1-latest-win64-gpl-8.1.zip'
 $Url   = "https://github.com/BtbN/FFmpeg-Builds/releases/download/$Tag/$Asset"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot

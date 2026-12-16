@@ -10,6 +10,18 @@ import Timeline from "@/components/Timeline/Timeline";
 import PreviewPlayer from "@/components/Preview/PreviewPlayer";
 import Inspector from "@/components/Inspector/Inspector";
 import ExportDialog from "@/components/ExportDialog";
+import {
+  AlertCircleIcon,
+  ClapperSparkIcon,
+  CpuChipIcon,
+  FilmIcon,
+  FolderOpenIcon,
+  RedoIcon,
+  RocketIcon,
+  SaveIcon,
+  SparklesIcon,
+  UndoIcon,
+} from "@/components/Icons";
 
 export default function App() {
   const store = useEditor;
@@ -17,6 +29,11 @@ export default function App() {
   const busy = useEditor((s) => s.busy);
   const toast = useEditor((s) => s.toast);
   const projectPath = useEditor((s) => s.projectPath);
+  const caps = useEditor((s) => s.caps);
+  const canUndo = useEditor((s) => s.past.length > 0);
+  const canRedo = useEditor((s) => s.future.length > 0);
+  const undo = useEditor((s) => s.undo);
+  const redo = useEditor((s) => s.redo);
   const dismissToast = useEditor((s) => s.dismissToast);
   const [dropping, setDropping] = useState(false);
   const [showExport, setShowExport] = useState(false);
@@ -221,40 +238,111 @@ export default function App() {
   const fileName = projectPath?.split(/[\\/]/).pop() ?? "Untitled project";
 
   return (
-    <div className="h-screen flex flex-col bg-[#0c0e11] text-neutral-200 select-none">
-      <header className="shrink-0 h-11 px-3 flex items-center gap-3 border-b border-edge bg-panel">
-        <span className="text-sm font-medium text-neutral-100">Home Video Editor</span>
-        <span className="text-xs text-neutral-500 truncate max-w-[240px]" title={projectPath ?? ""}>
-          {fileName}
-          {dirty && <span className="text-neutral-600"> •</span>}
-        </span>
+    <div className="h-screen flex flex-col bg-canvas text-slate-200 select-none ambient-glow">
+      <header className="relative shrink-0 h-12 px-3.5 flex items-center gap-2.5 border-b border-edge bg-panel/90 backdrop-blur-md z-20">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-cyan-400 via-sky-500 to-violet-600
+                          grid place-items-center text-white shadow-neon-cyan shrink-0">
+            <ClapperSparkIcon className="w-4 h-4" />
+          </div>
+          <span className="text-sm font-semibold tracking-tight bg-gradient-to-r from-white via-cyan-100 to-violet-200 bg-clip-text text-transparent">
+            Home Video Editor
+          </span>
+          <div
+            className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-panelAlt/80 border border-edge
+                       text-xs text-slate-400 max-w-[230px]"
+            title={projectPath ?? "Unsaved project"}
+          >
+            <span className="truncate">{fileName}</span>
+            {dirty && (
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)] shrink-0"
+                title="Unsaved changes"
+              />
+            )}
+          </div>
+        </div>
 
         <div className="flex-1" />
 
-        {busy && <span className="text-xs text-neutral-400 animate-pulse">{busy}</span>}
+        {busy && (
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-500/10 border border-cyan-400/30
+                          text-[11px] text-cyan-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping" />
+            <span>{busy}</span>
+          </div>
+        )}
+
+        {caps && (
+          <div
+            className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium ${
+              caps.nvencH264
+                ? "bg-emerald-500/10 border-emerald-400/30 text-emerald-300"
+                : "bg-amber-500/10 border-amber-400/30 text-amber-300"
+            }`}
+            title={
+              caps.nvencH264
+                ? "NVIDIA NVENC hardware acceleration ready"
+                : caps.nvencError ?? "Hardware encoder unavailable — using CPU"
+            }
+          >
+            <CpuChipIcon className="w-3.5 h-3.5" />
+            <span>{caps.nvencH264 ? "NVENC GPU" : "CPU Mode"}</span>
+          </div>
+        )}
+
+        <div className="flex items-center bg-panelAlt/70 border border-edge rounded-lg p-0.5">
+          <button
+            className="p-1.5 rounded-md text-slate-300 hover:text-white hover:bg-white/[0.08]
+                       disabled:opacity-30 disabled:pointer-events-none transition-colors"
+            onClick={undo}
+            disabled={!canUndo}
+            title="Undo (Ctrl+Z)"
+          >
+            <UndoIcon className="w-3.5 h-3.5" />
+          </button>
+          <button
+            className="p-1.5 rounded-md text-slate-300 hover:text-white hover:bg-white/[0.08]
+                       disabled:opacity-30 disabled:pointer-events-none transition-colors"
+            onClick={redo}
+            disabled={!canRedo}
+            title="Redo (Ctrl+Shift+Z)"
+          >
+            <RedoIcon className="w-3.5 h-3.5" />
+          </button>
+        </div>
 
         <button
-          className="px-2.5 py-1 rounded text-xs text-neutral-300 hover:bg-white/10"
+          className="btn-ghost text-xs"
           onClick={() => void openProject()}
+          title="Open project (Ctrl+O)"
         >
-          Open
+          <FolderOpenIcon className="w-3.5 h-3.5 text-slate-400" />
+          <span>Open</span>
         </button>
         <button
-          className="px-2.5 py-1 rounded text-xs text-neutral-300 hover:bg-white/10"
+          className="btn-ghost text-xs"
           onClick={() => void saveProject(false)}
+          title="Save project (Ctrl+S)"
         >
-          Save
+          <SaveIcon className="w-3.5 h-3.5 text-slate-400" />
+          <span>Save</span>
         </button>
         <button
-          className="px-3 py-1 rounded bg-accent hover:brightness-110 text-xs text-white"
+          className="btn-primary text-xs group"
           onClick={() => setShowExport(true)}
+          title="Export video (Ctrl+E)"
         >
-          Export
+          <span className="pointer-events-none absolute inset-0 w-1/2 bg-gradient-to-r from-transparent via-white/25 to-transparent -translate-x-full group-hover:animate-shimmer" />
+          <RocketIcon className="w-3.5 h-3.5" />
+          <span>Export</span>
         </button>
+
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-cyan-400/45 to-violet-500/45" />
       </header>
 
       <div className="flex-1 flex min-h-0">
-        <div className="w-60 shrink-0 border-r border-edge">
+        <div className="w-64 shrink-0 border-r border-edge bg-panel/70">
           <MediaBin />
         </div>
 
@@ -263,36 +351,47 @@ export default function App() {
             <PreviewPlayer />
           </div>
           <TransitionBar />
-          <div className="h-[248px] shrink-0 border-t border-edge">
+          <div className="h-[256px] shrink-0 border-t border-edge">
             <Timeline />
           </div>
         </div>
 
-        <div className="w-72 shrink-0 border-l border-edge">
+        <div className="w-72 shrink-0 border-l border-edge bg-panel/70">
           <Inspector />
         </div>
       </div>
 
       {dropping && (
-        <div className="fixed inset-0 z-40 pointer-events-none border-4 border-accent
-                        bg-accent/10 grid place-items-center">
-          <span className="px-4 py-2 rounded bg-panel text-sm text-neutral-100 shadow-lg">
-            Drop clips to import
-          </span>
+        <div className="fixed inset-0 z-40 pointer-events-none bg-canvas/75 backdrop-blur-sm p-4 flex">
+          <div className="flex-1 rounded-2xl border-2 border-dashed border-cyan-400/80 bg-cyan-500/[0.06]
+                          shadow-neon-cyan grid place-items-center">
+            <div className="flex items-center gap-3 px-5 py-3 rounded-xl bg-panel/95 border border-cyan-400/40
+                            shadow-neon-cyan text-sm font-medium text-white animate-fade-in-up">
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400 to-violet-600 grid place-items-center">
+                <FilmIcon className="w-4 h-4 text-white" />
+              </div>
+              <span>Drop videos or music to import</span>
+            </div>
+          </div>
         </div>
       )}
 
       {toast && (
         <div
-          className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded shadow-lg
-                      text-xs cursor-pointer ${
+          className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 rounded-full
+                      backdrop-blur-md shadow-2xl text-xs font-medium cursor-pointer animate-fade-in-up ${
                         toast.kind === "error"
-                          ? "bg-red-950 border border-red-800 text-red-200"
-                          : "bg-panel border border-edge text-neutral-200"
+                          ? "bg-rose-950/90 border border-rose-500/50 text-rose-100 shadow-[0_0_24px_-4px_rgba(244,63,94,0.55)]"
+                          : "bg-panel/90 border border-cyan-400/40 text-slate-100 shadow-neon-cyan"
                       }`}
           onClick={dismissToast}
         >
-          {toast.message}
+          {toast.kind === "error" ? (
+            <AlertCircleIcon className="w-4 h-4 text-rose-400" />
+          ) : (
+            <SparklesIcon className="w-4 h-4 text-cyan-400" />
+          )}
+          <span>{toast.message}</span>
         </div>
       )}
 
