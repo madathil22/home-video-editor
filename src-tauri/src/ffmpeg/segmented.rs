@@ -178,8 +178,13 @@ pub fn plan_chunks(
         let mut duration = 0.0;
         let mut transition_count = 0usize;
 
-        for c in first_clip..=last_clip {
-            let clip = &project.timeline[c];
+        for (c, clip) in project
+            .timeline
+            .iter()
+            .enumerate()
+            .take(last_clip + 1)
+            .skip(first_clip)
+        {
             let head = if c > 0 { overlap_at(c - 1) } else { 0.0 };
             let tail = if c + 1 < n { overlap_at(c) } else { 0.0 };
 
@@ -247,9 +252,14 @@ pub fn chunk_args(
 
     // Pass 1: open each clip needed by this chunk (seeking directly to the
     // earliest used offset) and emit its normalized head/body/tail streams.
-    for c in chunk.first_clip..=end_clip {
+    for (c, clip) in project
+        .timeline
+        .iter()
+        .enumerate()
+        .take(end_clip + 1)
+        .skip(chunk.first_clip)
+    {
         let is_extra = c > chunk.last_clip;
-        let clip = &project.timeline[c];
         let media = project
             .media_for(&clip.media_id)
             .ok_or_else(|| anyhow!("Clip references media that is no longer in the project."))?;
@@ -380,8 +390,13 @@ asetpts=PTS-STARTPTS,apad,atrim=start=0:end={},asetpts=PTS-STARTPTS",
 
     // Pass 2: connect transitions and assemble pieces in output order.
     let mut pieces: Vec<(String, String)> = Vec::new();
-    for c in chunk.first_clip..=chunk.last_clip {
-        let clip = &project.timeline[c];
+    for (c, clip) in project
+        .timeline
+        .iter()
+        .enumerate()
+        .take(chunk.last_clip + 1)
+        .skip(chunk.first_clip)
+    {
         let head = if c > 0 { overlap_at(c - 1) } else { 0.0 };
         let tail = if c + 1 < n { overlap_at(c) } else { 0.0 };
         let body_len = clip.duration() - head - tail;
