@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEditor } from "@/state/projectStore";
 import { formatTime } from "@/lib/format";
+import { edgeAutoScrollDelta, timeFromScrubPosition } from "@/lib/timelineScrub";
 import { slotIndexAtTime } from "@/lib/timelineSlots";
 import ClipItem from "./ClipItem";
 import Ruler from "./Ruler";
@@ -17,6 +18,7 @@ export default function Timeline() {
   const setZoom = useEditor((s) => s.setZoom);
   const playhead = useEditor((s) => s.playhead);
   const setPlayhead = useEditor((s) => s.setPlayhead);
+  const setPlaying = useEditor((s) => s.setPlaying);
   const selectedClipIds = useEditor((s) => s.selectedClipIds);
   const selectedBoundary = useEditor((s) => s.selectedBoundary);
   const selectClip = useEditor((s) => s.selectClip);
@@ -29,10 +31,71 @@ export default function Timeline() {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentWidth = Math.max(600, (resolved.totalDuration + 4) * zoom);
+  const [isScrubbing, setIsScrubbing] = useState(false);
 
   const mediaById = useMemo(
     () => Object.fromEntries(project.media.map((m) => [m.id, m])),
     [project.media]
+  );
+
+  // Keep refs for active drag listeners so scrubbing stays smooth across renders.
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const totalDurationRef = useRef(resolved.totalDuration);
+  totalDurationRef.current = resolved.totalDuration;
+  const scrubbingRef = useRef(false);
+
+  const scrubToClientX = useCallback(
+    (clientX: number, allowEdgeScroll: boolean) => {
+      const scrollEl = scrollRef.current;
+      if (!scrollEl) return;
+      const rect = scrollEl.getBoundingClientRect();
+      if (allowEdgeScroll) {
+        const maxScrollLeft = Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
+        const delta = edgeAutoScrollDelta({
+          clientX,
+          containerLeft: rect.left,
+          containerRight: rect.right,
+          scrollLeft: scrollEl.scrollLeft,
+          maxScrollLeft,
+        });
+        if (delta !== 0) {
+          scrollEl.scrollLeft += delta;
+        }
+      }
+      const nextTime = timeFromScrubPosition({
+        clientX,
+        containerLeft: rect.left,
+        scrollLeft: scrollEl.scrollLeft,
+        zoom: zoomRef.current,
+        totalDuration: totalDurationRef.current,
+      });
+      setPlayhead(nextTime);
+    },
+    [setPlayhead]
+  );
+
+  const startScrub = useCallback(
+    (e: React.MouseEvent) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      // Pause playback before scrubbing so the RAF playback loop never fights the pointer.
+      if (useEditor.getState().isPlaying) {
+        setPlaying(false);
+      }
+      scrubbingRef.current = true;
+      setIsScrubbing(true);
+      scrubToClientX(e.clientX, false);
+    },
+    [scrubToClientX, setPlaying]
+  );
+
+  const startScrubFromHandle = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      startScrub(e);
+    },
+    [startScrub]
   );
 
   // --- trim dragging -------------------------------------------------------
@@ -70,9 +133,14 @@ export default function Timeline() {
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
+      if (scrubbingRef.current) {
+        scrubToClientX(e.clientX, true);
+        return;
+      }
+
       const trim = trimRef.current;
       if (trim) {
-        const delta = (e.clientX - trim.startX) / zoom;
+        const delta = (e.clientX - trim.startX) / zoomRef.current;
         if (trim.edge === "in") {
           trimClip(trim.clipId, trim.startIn + delta, trim.startOut, true);
         } else {
@@ -87,14 +155,18 @@ export default function Timeline() {
       }
     };
 
-    const onUp = (e: MouseEvent) => {
+    const endInteractions = (e?: MouseEvent) => {
+      if (scrubbingRef.current) {
+        scrubbingRef.current = false;
+        setIsScrubbing(false);
+      }
       const move = moveRef.current;
-      if (move?.moved) {
+      if (e && move?.moved) {
         const rect = scrollRef.current?.getBoundingClientRect();
         const scrollLeft = scrollRef.current?.scrollLeft ?? 0;
         if (rect) {
           const x = e.clientX - rect.left + scrollLeft;
-          const time = x / zoom;
+          const time = x / zoomRef.current;
           // Drop into whichever slot the cursor is nearest.
           const target = Math.min(
             slotIndexAtTime(resolved.clips, time),
@@ -107,13 +179,18 @@ export default function Timeline() {
       moveRef.current = null;
     };
 
+    const onUp = (e: MouseEvent) => endInteractions(e);
+    const onBlur = () => endInteractions();
+
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onBlur);
     };
-  }, [zoom, trimClip, moveClip, resolved.clips, project.timeline.length]);
+  }, [scrubToClientX, trimClip, moveClip, resolved.clips, project.timeline.length]);
 
   // --- drag from the media bin ---------------------------------------------
   const trackRef = useRef<HTMLDivElement>(null);
@@ -122,8 +199,6 @@ export default function Timeline() {
   const endMediaDrag = useEditor((s) => s.endMediaDrag);
   const resolvedClipsRef = useRef(resolved.clips);
   resolvedClipsRef.current = resolved.clips;
-  const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
 
   /** Insertion slot under the pointer, or null when it is not over the track. */
   const slotAt = useCallback((x: number, y: number): number | null => {
@@ -153,12 +228,6 @@ export default function Timeline() {
       ? null
       : (dropSlot < clips.length ? clips[dropSlot].start : (clips[clips.length - 1]?.end ?? 0)) *
         zoom;
-
-  const seekFromEvent = (e: React.MouseEvent) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    setPlayhead(Math.min(resolved.totalDuration, Math.max(0, x / zoom)));
-  };
 
   const onWheel = (e: React.WheelEvent) => {
     if (!e.ctrlKey) return;
@@ -207,7 +276,10 @@ export default function Timeline() {
         }}
       >
         <div style={{ width: contentWidth }} className="relative pb-2.5">
-          <div onMouseDown={seekFromEvent} className="cursor-pointer">
+          <div
+            onMouseDown={startScrub}
+            className={isScrubbing ? "cursor-ew-resize" : "cursor-pointer"}
+          >
             <Ruler duration={resolved.totalDuration} zoom={zoom} width={contentWidth} />
           </div>
 
@@ -218,7 +290,7 @@ export default function Timeline() {
             onMouseDown={(e) => {
               if (e.target === e.currentTarget) {
                 clearSelection();
-                seekFromEvent(e);
+                startScrub(e);
               }
             }}
           >
@@ -281,12 +353,27 @@ export default function Timeline() {
             zoom={zoom}
           />
 
-          {/* Playhead spans the ruler and both tracks. */}
+          {/* Playhead spans the ruler and both tracks; vertical line stays click-through while the diamond handle is draggable. */}
           <div
             className="absolute top-0 bottom-0 w-[1.5px] bg-rose-500 shadow-neon-rose pointer-events-none z-40"
             style={{ left: playhead * zoom }}
           >
-            <div className="w-3 h-3 -ml-[5.25px] bg-rose-500 rotate-45 rounded-[2px] border border-rose-200/80 shadow-neon-rose" />
+            <div
+              role="slider"
+              aria-label="Playhead scrubber"
+              aria-valuemin={0}
+              aria-valuemax={Math.round(resolved.totalDuration * 100) / 100}
+              aria-valuenow={Math.round(playhead * 100) / 100}
+              title="Drag to scrub timeline"
+              onMouseDown={startScrubFromHandle}
+              className="pointer-events-auto cursor-ew-resize group w-6 h-6 -ml-[11.25px] -mt-0.5 flex items-start justify-center pt-0.5"
+            >
+              <div
+                className={`w-3 h-3 bg-rose-500 rotate-45 rounded-[2px] border border-rose-200/80 shadow-neon-rose transition-transform ${
+                  isScrubbing ? "scale-125 bg-rose-400" : "group-hover:scale-125"
+                }`}
+              />
+            </div>
           </div>
         </div>
       </div>

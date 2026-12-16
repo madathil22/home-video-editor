@@ -4,8 +4,9 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import * as ipc from "@/lib/ipc";
 import { useEditor } from "@/state/projectStore";
-import { formatEta, formatTime } from "@/lib/format";
+import { formatBytes, formatEta, formatTime } from "@/lib/format";
 import type {
+  DiskSpaceReport,
   ExportDoneEvent,
   ExportPlan,
   ExportPreset,
@@ -14,11 +15,13 @@ import type {
 } from "@/types/project";
 import {
   AlertCircleIcon,
+  AlertTriangleIcon,
   CheckCircleIcon,
   CrownIcon,
   ExternalLinkIcon,
   FolderIcon,
   GaugeIcon,
+  HardDriveIcon,
   RocketIcon,
   TerminalIcon,
   XIcon,
@@ -54,6 +57,7 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   }));
 
   const [plan, setPlan] = useState<ExportPlan | null>(null);
+  const [diskSpace, setDiskSpace] = useState<DiskSpaceReport | null>(null);
   const [showCommand, setShowCommand] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
   const [progress, setProgress] = useState<ExportProgressEvent | null>(null);
@@ -105,6 +109,36 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
     };
   }, [project, settings]);
 
+  // Check free space on both the temp workdir drive and output drive before exporting.
+  useEffect(() => {
+    let cancelled = false;
+    if (resolved.totalDuration <= 0) {
+      setDiskSpace(null);
+      return;
+    }
+    ipc
+      .checkExportDiskSpace(
+        settings.outputPath,
+        resolved.totalDuration,
+        settings.bitrateMbps,
+        settings.audioBitrateKbps
+      )
+      .then((report) => {
+        if (!cancelled) setDiskSpace(report);
+      })
+      .catch(() => {
+        if (!cancelled) setDiskSpace(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    settings.outputPath,
+    settings.bitrateMbps,
+    settings.audioBitrateKbps,
+    resolved.totalDuration,
+  ]);
+
   const chooseOutput = async () => {
     const suggested = `${project.timeline.length ? "home-video" : "video"}.mp4`;
     const path = await save({
@@ -117,6 +151,9 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   const start = async () => {
     if (!settings.outputPath) {
       await chooseOutput();
+      return;
+    }
+    if (diskSpace?.overallSeverity === "critical") {
       return;
     }
     setError(null);
@@ -141,6 +178,8 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
 
   const elapsed = phase === "running" ? (Date.now() - startedAt.current) / 1000 : 0;
   const pct = Math.round((progress?.fraction ?? 0) * 100);
+
+  const diskSpaceCritical = diskSpace?.overallSeverity === "critical";
 
   const blockers = useMemo(() => {
     const list: string[] = [];
@@ -354,6 +393,28 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
                 {formatTime(resolved.totalDuration)}
               </span>
             </div>
+            {diskSpace && (
+              <div className="flex justify-between items-center text-slate-400">
+                <span className="inline-flex items-center gap-1">
+                  <HardDriveIcon className="w-3 h-3 text-slate-500" />
+                  <span>Estimated space</span>
+                </span>
+                <span className="font-mono text-slate-200 tabular-nums">
+                  ~{formatBytes(diskSpace.estimatedOutputBytes)} final · ~
+                  {formatBytes(diskSpace.estimatedTempBytes)} temp
+                </span>
+              </div>
+            )}
+            {diskSpace && (
+              <div className="flex justify-between items-center text-slate-400">
+                <span>Available space</span>
+                <span className="font-mono text-slate-300 tabular-nums">
+                  {diskSpace.sameDrive || !diskSpace.outputDrive
+                    ? `${diskSpace.tempDrive.label} ${formatBytes(diskSpace.tempDrive.availableBytes)} free`
+                    : `Temp ${diskSpace.tempDrive.label} ${formatBytes(diskSpace.tempDrive.availableBytes)} · Save ${diskSpace.outputDrive.label} ${formatBytes(diskSpace.outputDrive.availableBytes)}`}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between items-center text-slate-400">
               <span>Encoder</span>
               {plan ? (
@@ -445,6 +506,31 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
             </div>
           )}
 
+          {phase === "idle" && diskSpace?.message && diskSpace.overallSeverity !== "ok" && (
+            <div
+              role="alert"
+              className={`rounded-xl px-3.5 py-2.5 text-xs flex items-start gap-2.5 border ${
+                diskSpace.overallSeverity === "critical"
+                  ? "bg-rose-500/10 border-rose-500/45 text-rose-200"
+                  : "bg-amber-500/10 border-amber-400/40 text-amber-200"
+              }`}
+            >
+              {diskSpace.overallSeverity === "critical" ? (
+                <AlertCircleIcon className="w-4 h-4 text-rose-400 mt-0.5 shrink-0" />
+              ) : (
+                <AlertTriangleIcon className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
+              )}
+              <div className="space-y-0.5 leading-relaxed">
+                <div className="font-semibold">
+                  {diskSpace.overallSeverity === "critical"
+                    ? "Insufficient disk space"
+                    : "Low disk space warning"}
+                </div>
+                <div className="text-[11px] opacity-90">{diskSpace.message}</div>
+              </div>
+            </div>
+          )}
+
           {phase === "idle" && blockers.length > 0 && (
             <ul className="text-[11px] text-amber-300/90 space-y-1">
               {blockers.map((b) => (
@@ -474,7 +560,7 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
               <button
                 className="btn-primary text-xs"
                 onClick={() => void start()}
-                disabled={resolved.clips.length === 0}
+                disabled={resolved.clips.length === 0 || (Boolean(settings.outputPath) && diskSpaceCritical)}
               >
                 <RocketIcon className="w-3.5 h-3.5" />
                 <span>{phase === "done" ? "Export again" : "Start export"}</span>
