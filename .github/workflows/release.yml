@@ -100,6 +100,18 @@ jobs:
       - name: Rust clippy
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
+      - name: Configure updater artifacts
+        id: updater
+        shell: bash
+        env:
+          HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_SIGNING_KEY" = "true" ]; then
+            echo "args=--config src-tauri/tauri.updater.conf.json" >> "$GITHUB_OUTPUT"
+          else
+            echo "args=" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -109,16 +121,26 @@ jobs:
           tagName: ${{ github.event.inputs.tag || github.ref_name }}
           releaseName: 'Home Video Editor ${{ github.event.inputs.tag || github.ref_name }}'
           releaseBody: |
-            ### Downloads
+            ## Home Video Editor ${{ github.event.inputs.tag || github.ref_name }}
 
-            - **Windows (x64)**: Download `Home Video Editor_*_x64-setup.exe` and run it.
-              If Windows SmartScreen warns about an unrecognized publisher, click **More info → Run anyway**.
-            - **macOS (Apple Silicon)**: Download `Home Video Editor_*_aarch64.dmg`, drag the app into **Applications**, and on first launch right-click → **Open** (or allow in **System Settings → Privacy & Security**).
+            Fast, zero-jargon desktop video editing for vacation vlogs and family memories — with bundled `ffmpeg` and `ffprobe` (nothing extra to install).
 
-            ffmpeg and ffprobe are bundled in every installer — nothing else to install.
+            ### Download & Install
 
-            See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)
-            for what changed.
+            - **Windows (x64)**: Download **`Home Video Editor_*_x64-setup.exe`** below and run it. Includes Desktop & Start Menu shortcuts and `.hveproj` double-click file association.
+              > *SmartScreen note:* Because builds are not yet signed with a paid Windows certificate, click **More info → Run anyway** if Windows warns about an unrecognized publisher.
+            - **macOS (Apple Silicon, macOS 11+)**: Download **`Home Video Editor_*_aarch64.dmg`** below, drag **Home Video Editor** into **Applications**, and on first launch right-click → **Open** (or allow in **System Settings → Privacy & Security**).
+
+            ### What's New
+
+            - **Neon Studio UI**: Sleek dark studio theme, live GPU badge (`NVENC GPU` / `VideoToolbox GPU` / `CPU Mode`), visible **History** undo/redo popover, and `?` keyboard shortcuts cheat sheet.
+            - **macOS & VideoToolbox + In-App Updater**: Native Apple Silicon `.dmg` installer with hardware-accelerated `h264_videotoolbox` / `hevc_videotoolbox` exports, plus background update checks and an **Updates** button.
+            - **Slides, Photos & Vertical Background Blur**: Add Title Screens, Chapter Dividers, and Ending Credits; import JPG/PNG/HEIC photos with optional **Ken Burns** slow zoom; replace black sidebars on vertical phone video with a soft blurred backdrop.
+            - **Faster Timeline Editing**: Smooth timeline ruler drag-scrubbing, **Split (`S`)** at playhead, one-click **Randomize** transitions, and one-click **Date** sort for mixed phone/action-cam cards.
+            - **Audio, Speed, Rotation & Cover Frame**: Per-clip volume (`0–200%`), one-click **Even out audio**, automatic background music ducking, manual `90°` clip rotation, `0.5×`/`1×`/`2×`/`4×` speed presets, and **Save cover** (PNG/JPEG thumbnail).
+            - **YouTube / Facebook Export Targets & Safety Nets**: Friendly **YouTube 4K (Archive)**, **YouTube 1080p**, and **Facebook / Family Share** presets with estimated file size, pre-export disk space check, auto-save recovery, unsaved-changes prompt, and 4-clip chunked 2× GPU 4K exports.
+
+            See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) and the [README](https://github.com/${{ github.repository }}/blob/main/README.md) for full details.
           releaseDraft: false
           prerelease: false
-          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} ${{ steps.updater.outputs.args }}
