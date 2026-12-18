@@ -117,7 +117,7 @@ jobs:
 
             ### What's New
 
-            - **Neon Studio UI**: Sleek dark studio theme, live GPU badge (`NVENC GPU` / `CPU Mode`), visible **History** undo/redo popover, and `?` keyboard shortcuts cheat sheet.
+            - **Refined High-Contrast Studio UI**: Calmer dark studio theme meeting WCAG AA contrast, global keyboard focus rings and timeline playhead scrubbing (`Arrow` / `Shift+Arrow` / `Home` / `End`), reduced-motion/transparency/contrast support, dismissible error banners, plain-English export labels, live GPU badge (`NVENC GPU` / `CPU Mode`), visible **History** undo/redo popover, and `?` keyboard shortcuts cheat sheet.
             - **Slides, Photos & Vertical Background Blur**: Add Title Screens, Chapter Dividers, and Ending Credits; import JPG/PNG/HEIC photos with optional **Ken Burns** slow zoom; replace black sidebars on vertical phone video with a soft blurred backdrop.
             - **Faster Timeline Editing**: Smooth timeline ruler drag-scrubbing, **Split (`S`)** at playhead, one-click **Randomize** transitions, and one-click **Date** sort for mixed phone/action-cam cards.
             - **Audio, Speed, Rotation & Cover Frame**: Per-clip volume (`0–200%`), one-click **Even out audio**, automatic background music ducking, manual `90°` clip rotation, `0.5×`/`1×`/`2×`/`4×` speed presets, and **Save cover** (PNG/JPEG thumbnail).

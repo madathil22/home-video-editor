@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2
+
+**Apple HIG UI polish: higher contrast, calmer studio chrome, full keyboard/screen-reader accessibility, and plain-English export labels.**
+
+### Changed & Improved
+
+- **Contrast & calmer visual hierarchy**: Darkened primary action and playhead gradients (`sky-700`/`cyan-800`) to meet WCAG AA contrast, lifted muted secondary copy from `slate-500` to `slate-400`, enlarged `9px` micro-badges to `10px+`, removed distracting button shimmer animations, and toned down heavy blur/glow chrome.
+- **Keyboard & assistive accessibility**: Added global `:focus-visible` focus rings, keyboard scrubbing (`Arrow` / `Shift+Arrow` / `Home` / `End`) on the timeline playhead, `role="dialog"` / `aria-modal` / `Escape` dismissal across modals, `aria-label`s on icon-only transport/bin/timeline controls, and CSS media queries for `prefers-reduced-motion`, `prefers-reduced-transparency`, and `prefers-contrast`.
+- **Everyday usability & plain-English copy**: Error toasts now stay visible as `role="alert"` banners with a manual dismiss button; widened clip trim handles (`w-4`) and mute hit targets; tightened side panel widths on smaller screens; replaced jargon like `src` / `NVDEC` / `Software CPU` with plain-English labels in the Inspector and Export dialog.
+
 ## 0.3.1
 
 **Windows-only release pipeline and reliable unsigned in-app auto-updates.**

@@ -1,6 +1,6 @@
 [package]
 name = "home-video-editor"
-version = "0.3.1"
+version = "0.3.2"
 description = "A focused 4K home video editor"
 authors = ["you"]
 edition = "2021"
