@@ -1,9 +1,8 @@
 name: Release
 
 # Tag a commit to cut a release:
-#   git tag v0.3.0 && git push origin v0.3.0
-# Builds Windows NSIS (.exe) and macOS (.dmg) installers plus signed Tauri v2
-# auto-updater artifacts (.sig, .nsis.zip / .app.tar.gz, and latest.json).
+#   git tag v0.3.1 && git push origin v0.3.1
+# Builds the Windows NSIS (.exe) installer plus auto-updater metadata (`latest.json`).
 #
 # Required repository secret for signed in-app auto-updates:
 #   TAURI_SIGNING_PRIVATE_KEY          (from `npm run tauri signer generate`)
@@ -33,10 +32,6 @@ jobs:
             platform: windows
             target: x86_64-pc-windows-msvc
             bundles: nsis
-          - os: macos-latest
-            platform: macos
-            target: aarch64-apple-darwin
-            bundles: dmg,app
 
     runs-on: ${{ matrix.os }}
 
@@ -74,18 +69,6 @@ jobs:
         run: .\tools\fetch-ffmpeg.ps1
         shell: pwsh
 
-      - name: Cache macOS ffmpeg sidecars
-        if: matrix.platform == 'macos'
-        id: ffmpeg-cache-mac
-        uses: actions/cache@v4
-        with:
-          path: src-tauri/binaries
-          key: ffmpeg-mac-${{ matrix.target }}-${{ hashFiles('tools/fetch-ffmpeg.sh') }}
-
-      - name: Fetch macOS ffmpeg sidecars
-        if: matrix.platform == 'macos' && steps.ffmpeg-cache-mac.outputs.cache-hit != 'true'
-        run: bash ./tools/fetch-ffmpeg.sh --arch aarch64
-
       - run: npm ci
 
       - name: Typecheck
@@ -107,8 +90,10 @@ jobs:
           HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
           if [ "$HAS_SIGNING_KEY" = "true" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
             echo "args=--config src-tauri/tauri.updater.conf.json" >> "$GITHUB_OUTPUT"
           else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
             echo "args=" >> "$GITHUB_OUTPUT"
           fi
 
@@ -123,24 +108,52 @@ jobs:
           releaseBody: |
             ## Home Video Editor ${{ github.event.inputs.tag || github.ref_name }}
 
-            Fast, zero-jargon desktop video editing for vacation vlogs and family memories — with bundled `ffmpeg` and `ffprobe` (nothing extra to install).
+            Fast, zero-jargon Windows video editor for vacation vlogs and family memories — with bundled `ffmpeg` and `ffprobe` (nothing extra to install).
 
-            ### Download & Install
+            ### Download & Install (Windows x64)
 
-            - **Windows (x64)**: Download **`Home Video Editor_*_x64-setup.exe`** below and run it. Includes Desktop & Start Menu shortcuts and `.hveproj` double-click file association.
+            - Download **`Home Video Editor_*_x64-setup.exe`** below and run it. Includes Desktop & Start Menu shortcuts and `.hveproj` double-click file association.
               > *SmartScreen note:* Because builds are not yet signed with a paid Windows certificate, click **More info → Run anyway** if Windows warns about an unrecognized publisher.
-            - **macOS (Apple Silicon, macOS 11+)**: Download **`Home Video Editor_*_aarch64.dmg`** below, drag **Home Video Editor** into **Applications**, and on first launch right-click → **Open** (or allow in **System Settings → Privacy & Security**).
 
             ### What's New
 
-            - **Neon Studio UI**: Sleek dark studio theme, live GPU badge (`NVENC GPU` / `VideoToolbox GPU` / `CPU Mode`), visible **History** undo/redo popover, and `?` keyboard shortcuts cheat sheet.
-            - **macOS & VideoToolbox + In-App Updater**: Native Apple Silicon `.dmg` installer with hardware-accelerated `h264_videotoolbox` / `hevc_videotoolbox` exports, plus background update checks and an **Updates** button.
+            - **Neon Studio UI**: Sleek dark studio theme, live GPU badge (`NVENC GPU` / `CPU Mode`), visible **History** undo/redo popover, and `?` keyboard shortcuts cheat sheet.
             - **Slides, Photos & Vertical Background Blur**: Add Title Screens, Chapter Dividers, and Ending Credits; import JPG/PNG/HEIC photos with optional **Ken Burns** slow zoom; replace black sidebars on vertical phone video with a soft blurred backdrop.
             - **Faster Timeline Editing**: Smooth timeline ruler drag-scrubbing, **Split (`S`)** at playhead, one-click **Randomize** transitions, and one-click **Date** sort for mixed phone/action-cam cards.
             - **Audio, Speed, Rotation & Cover Frame**: Per-clip volume (`0–200%`), one-click **Even out audio**, automatic background music ducking, manual `90°` clip rotation, `0.5×`/`1×`/`2×`/`4×` speed presets, and **Save cover** (PNG/JPEG thumbnail).
-            - **YouTube / Facebook Export Targets & Safety Nets**: Friendly **YouTube 4K (Archive)**, **YouTube 1080p**, and **Facebook / Family Share** presets with estimated file size, pre-export disk space check, auto-save recovery, unsaved-changes prompt, and 4-clip chunked 2× GPU 4K exports.
+            - **YouTube / Facebook Export Targets & Safety Nets**: Friendly **YouTube 4K (Archive)**, **YouTube 1080p**, and **Facebook / Family Share** presets with estimated file size, pre-export disk space check, auto-save recovery, unsaved-changes prompt, 4-clip chunked 2× GPU 4K exports, and automatic in-app update checks.
 
             See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md) and the [README](https://github.com/${{ github.repository }}/blob/main/README.md) for full details.
           releaseDraft: false
           prerelease: false
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} ${{ steps.updater.outputs.args }}
+
+      - name: Publish latest.json manifest (unsigned fallback)
+        if: steps.updater.outputs.signed != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $version = $tag.TrimStart('v', 'V')
+          $rel = gh release view $tag --json assets,publishedAt | ConvertFrom-Json
+          $exe = $rel.assets | Where-Object { $_.name -match '-setup\.exe$' } | Select-Object -First 1
+          if (-not $exe) {
+            $exe = $rel.assets | Where-Object { $_.name -match '\.exe$' } | Select-Object -First 1
+          }
+          if (-not $exe -or -not $exe.url) {
+            throw "Could not find uploaded Windows installer asset on release $tag"
+          }
+          $manifest = @{
+            version = $version
+            notes = "Home Video Editor $tag Windows installer"
+            pub_date = $rel.publishedAt
+            platforms = @{
+              "windows-x86_64" = @{ url = $exe.url }
+              "windows-x86_64-nsis" = @{ url = $exe.url }
+            }
+          }
+          $json = $manifest | ConvertTo-Json -Depth 4
+          [System.IO.File]::WriteAllText((Join-Path $PWD "latest.json"), $json, [System.Text.UTF8Encoding]::new($false))
+          gh release upload $tag latest.json --clobber

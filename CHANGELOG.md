@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1
+
+**Windows-only release pipeline and reliable unsigned in-app auto-updates.**
+
+### Fixed
+
+- **Fixed `curl (22) 404` on update checks**: Added an automatic GitHub Releases API fallback (`/repos/.../releases/latest`) in the built-in updater when `latest.json` is unavailable, plus friendly offline/error messaging.
+- **Automatic `latest.json` publishing on unsigned releases**: `.github/workflows/release.yml` now generates and uploads `latest.json` alongside `Home Video Editor_*_x64-setup.exe` even when updater signing keys are not configured yet.
+- **Windows-only release builds**: Removed the failing `macos-latest` `.dmg` CI job from `.github/workflows/release.yml` and narrowed `bundle.targets` to `["nsis"]` (macOS packaging is deferred).
+
 ## 0.3.0
 
 **Neon Studio UI, Windows/macOS installers, Apple VideoToolbox, in-app updates, everyday vlog editing tools, and 4K chunked speedups.**

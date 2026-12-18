@@ -1,28 +1,22 @@
 # Home Video Editor
 
-Turn a memory card full of vacation clips and photos into a polished 4K movie for YouTube, Facebook, or family archives — fast, obvious, and zero video-engineering jargon. Available for **Windows** and **macOS**.
+Turn a memory card full of vacation clips and photos into a polished 4K movie for YouTube, Facebook, or family archives — fast, obvious, and zero video-engineering jargon. Built for **Windows 10 / 11 (64-bit)**.
 
 ---
 
-## Download & Install
+## Download & Install (Windows)
 
-Grab the latest installer from the **[Releases page](../../releases/latest)**. Everything you need (`ffmpeg` and `ffprobe`) is already built in — there is nothing extra to download or set up.
-
-### Windows (Windows 10 / 11, 64-bit)
+Grab the latest Windows installer from the **[Releases page](../../releases/latest)**. Everything you need (`ffmpeg` and `ffprobe`) is already built in — there is nothing extra to download or set up.
 
 1. Download **`Home Video Editor_<version>_x64-setup.exe`** from [Releases](../../releases/latest) and run it.
 2. The installer creates Desktop and Start Menu shortcuts and registers `.hveproj` project files so you can double-click a saved project to open it.
    > **SmartScreen notice:** Because builds are not yet signed with a paid Windows certificate, Windows Defender SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway** to run the installer.
 
-### macOS (Apple Silicon, macOS 11+)
-
-1. Download **`Home Video Editor_<version>_aarch64.dmg`** from [Releases](../../releases/latest).
-2. Open the `.dmg` and drag **Home Video Editor** into **Applications**.
-   > **Gatekeeper notice:** Because builds are not yet Apple-notarized, macOS may warn that the app is from an unidentified developer on first launch. Right-click **Home Video Editor** in **Applications** and choose **Open** (or click **Open Anyway** under **System Settings → Privacy & Security**).
+*(macOS builds are deferred for a future release; right now only Windows installers are published on Releases.)*
 
 ### Automatic Updates
 
-Home Video Editor checks GitHub Releases quietly when you open it, and you can click **Updates** in the top bar anytime. When a newer release is ready, an **Update available — Update & Restart** banner appears with a live download progress bar.
+Home Video Editor checks GitHub Releases quietly when you open it, and you can click **Updates** in the top bar anytime (`latest.json` with automatic GitHub Releases API fallback). When a newer release is ready, an **Update available — Update & Restart** banner appears with a live download progress bar.
 
 ---
 
@@ -211,13 +205,13 @@ npm run tauri build        # Build macOS .dmg
   .\binaries\ffmpeg-x86_64-pc-windows-msvc.exe @(Get-Content args.txt)
   ```
 
-### Release & Signed Auto-Updater Setup (Maintainers)
+### Release & Auto-Updater Setup (Maintainers)
 
-`.github/workflows/release.yml` builds **Windows NSIS (`.exe`)** and **macOS Apple Silicon (`.dmg`)** installers automatically whenever a `v*` tag is pushed (or via `workflow_dispatch`):
+`.github/workflows/release.yml` builds the **Windows NSIS (`.exe`)** installer automatically whenever a `v*` tag is pushed (or via `workflow_dispatch`), and publishes `latest.json` alongside the installer even when signing keys are not configured yet:
 
 ```powershell
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.3.1
+git push origin v0.3.1
 ```
 
 To enable cryptographic signing for automatic in-app updates (`.sig` + `latest.json`):

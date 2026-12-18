@@ -17,6 +17,11 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const DEFAULT_UPDATER_ENDPOINT: &str =
     "https://github.com/madathil22/home-video-editor/releases/latest/download/latest.json";
 
+/// Fallback GitHub Releases API endpoint used when `latest.json` has not been
+/// uploaded to a release (e.g. unsigned builds).
+pub const DEFAULT_GITHUB_RELEASES_API: &str =
+    "https://api.github.com/repos/madathil22/home-video-editor/releases/latest";
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
@@ -65,6 +70,23 @@ struct UpdaterManifest {
     pub_date: Option<String>,
     #[serde(default)]
     platforms: HashMap<String, ManifestPlatform>,
+}
+
+#[derive(Deserialize, Debug)]
+struct GitHubAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+#[derive(Deserialize, Debug)]
+struct GitHubRelease {
+    tag_name: String,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    published_at: Option<String>,
+    #[serde(default)]
+    assets: Vec<GitHubAsset>,
 }
 
 /// Platform key matching Tauri v2's `latest.json` manifest format.
@@ -205,6 +227,146 @@ pub fn evaluate_manifest(
     })
 }
 
+/// Derive the GitHub Releases API URL from a `github.com/<owner>/<repo>/...`
+/// updater endpoint, falling back to [`DEFAULT_GITHUB_RELEASES_API`].
+pub fn github_api_fallback_url(endpoint: &str) -> String {
+    if let Some(rest) = endpoint.strip_prefix("https://github.com/") {
+        let mut parts = rest.split('/').filter(|p| !p.is_empty());
+        if let (Some(owner), Some(repo)) = (parts.next(), parts.next()) {
+            return format!("https://api.github.com/repos/{owner}/{repo}/releases/latest");
+        }
+    }
+    DEFAULT_GITHUB_RELEASES_API.to_string()
+}
+
+fn pick_github_asset<'a>(assets: &'a [GitHubAsset], platform_key: &str) -> Option<&'a GitHubAsset> {
+    let candidates: Vec<&GitHubAsset> = assets
+        .iter()
+        .filter(|a| !a.name.to_ascii_lowercase().ends_with(".sig"))
+        .collect();
+
+    match platform_key {
+        "windows-x86_64" => candidates
+            .iter()
+            .copied()
+            .find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                n.ends_with(".exe") && n.contains("x64") && n.contains("setup")
+            })
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .copied()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
+            })
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .copied()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".exe"))
+            }),
+        "windows-aarch64" => candidates
+            .iter()
+            .copied()
+            .find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                n.ends_with(".exe") && (n.contains("arm64") || n.contains("aarch64"))
+            })
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .copied()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
+            })
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .copied()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".exe"))
+            }),
+        "darwin-aarch64" => candidates
+            .iter()
+            .copied()
+            .find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                n.ends_with(".dmg") && (n.contains("aarch64") || n.contains("arm64"))
+            })
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .copied()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".dmg"))
+            }),
+        "darwin-x86_64" => candidates
+            .iter()
+            .copied()
+            .find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                n.ends_with(".dmg") && (n.contains("x64") || n.contains("x86_64"))
+            })
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .copied()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".dmg"))
+            }),
+        _ => None,
+    }
+}
+
+/// Evaluate a GitHub Releases API JSON response (`/releases/latest`) as a fallback
+/// when a Tauri `latest.json` manifest is unavailable (e.g. unsigned releases).
+pub fn evaluate_github_release(
+    release_json: &str,
+    current_version: &str,
+    platform_key: &str,
+) -> Result<UpdateCheckResult> {
+    let release: GitHubRelease = serde_json::from_str(release_json)
+        .map_err(|e| anyhow!("invalid GitHub release payload: {e}"))?;
+
+    if !is_newer_version(current_version, &release.tag_name) {
+        return Ok(UpdateCheckResult {
+            status: "up_to_date".into(),
+            current_version: current_version.to_string(),
+            update: None,
+            message: Some(format!("You are on the latest version (v{current_version}).")),
+        });
+    }
+
+    let version = release.tag_name.trim_start_matches(['v', 'V']).to_string();
+    let Some(asset) = pick_github_asset(&release.assets, platform_key) else {
+        return Ok(UpdateCheckResult {
+            status: "up_to_date".into(),
+            current_version: current_version.to_string(),
+            update: None,
+            message: Some(format!(
+                "v{version} is out, but no installer for {platform_key} is published yet."
+            )),
+        });
+    };
+
+    if !asset.browser_download_url.starts_with("https://") {
+        return Err(anyhow!(
+            "refusing insecure update URL (expected https://)"
+        ));
+    }
+
+    Ok(UpdateCheckResult {
+        status: "available".into(),
+        current_version: current_version.to_string(),
+        update: Some(UpdateInfo {
+            current_version: current_version.to_string(),
+            version,
+            notes: release.body.filter(|n| !n.trim().is_empty()),
+            pub_date: release.published_at,
+            download_url: asset.browser_download_url.clone(),
+            signature: None,
+            platform_key: platform_key.to_string(),
+        }),
+        message: None,
+    })
+}
+
 fn read_endpoint(app: &AppHandle) -> String {
     app.config()
         .plugins
@@ -226,58 +388,61 @@ fn curl_command() -> Command {
     cmd
 }
 
-/// Check the configured Tauri v2 `latest.json` endpoint for a newer release.
-/// Gracefully returns `status = "offline"` when offline or when no `latest.json`
-/// has been published yet, so startup checks never disrupt editing.
+fn fetch_url(url: &str, accept_github_json: bool) -> Result<String, String> {
+    let mut args = vec![
+        "-fsSL".to_string(),
+        "--max-time".to_string(),
+        "8".to_string(),
+        "-H".to_string(),
+        "User-Agent: Home-Video-Editor-Updater".to_string(),
+    ];
+    if accept_github_json {
+        args.push("-H".to_string());
+        args.push("Accept: application/vnd.github+json".to_string());
+    }
+    args.push(url.to_string());
+
+    let out = curl_command().args(&args).output();
+    match out {
+        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).to_string()),
+        Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Check the configured Tauri v2 `latest.json` endpoint for a newer release,
+/// automatically falling back to the GitHub Releases API when `latest.json`
+/// is missing (such as on unsigned releases).
 pub async fn check_for_update(app: &AppHandle) -> UpdateCheckResult {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
     let endpoint = read_endpoint(app);
+    let fallback_url = github_api_fallback_url(&endpoint);
     let platform = current_platform_key().to_string();
 
     let fetched = tauri::async_runtime::spawn_blocking(move || {
-        let out = curl_command()
-            .args([
-                "-fsSL",
-                "--max-time",
-                "8",
-                "-H",
-                "User-Agent: Home-Video-Editor-Updater",
-                &endpoint,
-            ])
-            .output();
-        match out {
-            Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).to_string()),
-            Ok(o) => Err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
-            Err(e) => Err(e.to_string()),
+        if let Ok(body) = fetch_url(&endpoint, false) {
+            if let Ok(res) = evaluate_manifest(&body, &current_version, &platform) {
+                return Ok(res);
+            }
+        }
+        match fetch_url(&fallback_url, true) {
+            Ok(body) => evaluate_github_release(&body, &current_version, &platform)
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e),
         }
     })
     .await;
 
     match fetched {
-        Ok(Ok(body)) => match evaluate_manifest(&body, &current_version, &platform) {
-            Ok(res) => res,
-            Err(e) => UpdateCheckResult {
-                status: "offline".into(),
-                current_version,
-                update: None,
-                message: Some(e.to_string()),
-            },
-        },
-        Ok(Err(reason)) => UpdateCheckResult {
+        Ok(Ok(res)) => res,
+        _ => UpdateCheckResult {
             status: "offline".into(),
-            current_version,
+            current_version: env!("CARGO_PKG_VERSION").to_string(),
             update: None,
-            message: Some(if reason.is_empty() {
-                "Could not reach the update server.".into()
-            } else {
-                reason
-            }),
-        },
-        Err(e) => UpdateCheckResult {
-            status: "offline".into(),
-            current_version,
-            update: None,
-            message: Some(e.to_string()),
+            message: Some(
+                "Could not check for updates right now. Please check your internet connection or visit the GitHub Releases page."
+                    .into(),
+            ),
         },
     }
 }
@@ -573,5 +738,78 @@ mod tests {
         let mac = evaluate_manifest(nsis_manifest, "0.3.0", "darwin-aarch64").unwrap();
         assert_eq!(mac.status, "available");
         assert_eq!(mac.update.unwrap().platform_key, "darwin-universal");
+    }
+
+    #[test]
+    fn github_api_fallback_url_extracts_owner_and_repo() {
+        assert_eq!(
+            github_api_fallback_url(DEFAULT_UPDATER_ENDPOINT),
+            "https://api.github.com/repos/madathil22/home-video-editor/releases/latest"
+        );
+        assert_eq!(
+            github_api_fallback_url("https://github.com/acme/editor/releases/latest/download/latest.json"),
+            "https://api.github.com/repos/acme/editor/releases/latest"
+        );
+        assert_eq!(
+            github_api_fallback_url("https://example.com/latest.json"),
+            DEFAULT_GITHUB_RELEASES_API
+        );
+    }
+
+    #[test]
+    fn evaluate_github_release_finds_windows_nsis_installer() {
+        let json = r#"{
+            "tag_name": "v0.3.1",
+            "body": "Windows fixes and faster exports.",
+            "published_at": "2026-12-18T12:00:00Z",
+            "assets": [
+                {
+                    "name": "Home.Video.Editor_0.3.1_x64-setup.exe.sig",
+                    "browser_download_url": "https://github.com/madathil22/home-video-editor/releases/download/v0.3.1/Home.Video.Editor_0.3.1_x64-setup.exe.sig"
+                },
+                {
+                    "name": "Home.Video.Editor_0.3.1_x64-setup.exe",
+                    "browser_download_url": "https://github.com/madathil22/home-video-editor/releases/download/v0.3.1/Home.Video.Editor_0.3.1_x64-setup.exe"
+                }
+            ]
+        }"#;
+        let res = evaluate_github_release(json, "0.3.0", "windows-x86_64").unwrap();
+        assert_eq!(res.status, "available");
+        let u = res.update.expect("expected update");
+        assert_eq!(u.version, "0.3.1");
+        assert!(u.download_url.ends_with("_x64-setup.exe"));
+        assert!(u.signature.is_none());
+        assert_eq!(u.notes.as_deref(), Some("Windows fixes and faster exports."));
+    }
+
+    #[test]
+    fn evaluate_github_release_reports_up_to_date_when_on_latest_tag() {
+        let json = r#"{
+            "tag_name": "v0.3.0",
+            "assets": [
+                {
+                    "name": "Home.Video.Editor_0.3.0_x64-setup.exe",
+                    "browser_download_url": "https://github.com/madathil22/home-video-editor/releases/download/v0.3.0/Home.Video.Editor_0.3.0_x64-setup.exe"
+                }
+            ]
+        }"#;
+        let res = evaluate_github_release(json, "0.3.0", "windows-x86_64").unwrap();
+        assert_eq!(res.status, "up_to_date");
+        assert!(res.update.is_none());
+    }
+
+    #[test]
+    fn evaluate_github_release_rejects_non_https_asset_url() {
+        let json = r#"{
+            "tag_name": "v0.3.1",
+            "assets": [
+                {
+                    "name": "Home.Video.Editor_0.3.1_x64-setup.exe",
+                    "browser_download_url": "http://example.com/setup.exe"
+                }
+            ]
+        }"#;
+        let err = evaluate_github_release(json, "0.3.0", "windows-x86_64").unwrap_err();
+        assert!(err.to_string().contains("https://"));
     }
 }

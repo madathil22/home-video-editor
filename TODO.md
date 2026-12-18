@@ -19,14 +19,12 @@
 - [x] **Polished one-click Windows Installer (NSIS)**:
   - Builds on the existing `nsis` bundle in `src-tauri/tauri.conf.json` and `.github/workflows/release.yml` (`Home Video Editor_<version>_x64-setup.exe` with `ffmpeg`/`ffprobe` bundled — zero manual setup).
   - Add Desktop & Start Menu shortcuts, `.hveproj` file association (double-click a saved project to open the app), updated Neon Studio app icon, and SmartScreen notes (plus optional Authenticode signing later).
-- [x] **macOS Installer (`.dmg`) & Apple VideoToolbox support**:
-  - Enable `dmg` bundle target + `.icns` icon in `src-tauri/tauri.conf.json` and add a `macos-latest` build job in `.github/workflows/release.yml` (Apple Silicon `aarch64-apple-darwin`, optionally universal) producing `.dmg` + `.app.tar.gz`/`.sig` updater artifacts.
-  - Add `tools/fetch-ffmpeg.sh` to download and bundle macOS `ffmpeg`/`ffprobe` sidecars into `src-tauri/binaries/`.
-  - Add Apple **VideoToolbox** hardware encoding (`h264_videotoolbox` / `hevc_videotoolbox`) in `src-tauri/src/ffmpeg/caps.rs` and `filtergraph.rs` so Mac exports are hardware-accelerated instead of CPU-bound.
-  - Include Gatekeeper open instructions (and optional Apple Developer ID signing + notarization later).
-- [ ] **Electron-style automatic in-app updates from GitHub Releases** *(code complete — signing keys remaining)*:
-  - [x] In-app updater (`src-tauri/src/updater.rs`, `src/lib/updater.ts`, `src/components/UpdateBanner.tsx`) with background startup check + *Updates* button, `bundle.createUpdaterArtifacts: true`, and `.github/workflows/release.yml` `latest.json` publishing.
-  - [ ] Generate Tauri signing keypair (`TAURI_SIGNING_PRIVATE_KEY` in GitHub Secrets, public key in `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`).
+- [ ] **macOS Installer (`.dmg`) & Apple VideoToolbox support** *(deferred — Windows-only releases for now)*:
+  - [x] Add Apple **VideoToolbox** hardware encoding (`h264_videotoolbox` / `hevc_videotoolbox`) in `src-tauri/src/ffmpeg/caps.rs` and `filtergraph.rs` plus `tools/fetch-ffmpeg.sh` and Gatekeeper docs.
+  - [ ] Fix/enable `macos-latest` `.dmg` CI build in `.github/workflows/release.yml` when ready to ship macOS builds.
+- [ ] **Electron-style automatic in-app updates from GitHub Releases** *(working unsigned — optional signing keys remaining)*:
+  - [x] In-app updater (`src-tauri/src/updater.rs`, `src/lib/updater.ts`, `src/components/UpdateBanner.tsx`) with background startup check + *Updates* button, `latest.json` manifest publishing + GitHub Releases API fallback, and silent NSIS upgrade.
+  - [ ] Optionally generate Tauri signing keypair (`TAURI_SIGNING_PRIVATE_KEY` in GitHub Secrets, public key in `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`).
 - [x] **Bump version & cut `v0.3.0` release**:
   - [x] Update version to `0.3.0` in `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json`, and update `CHANGELOG.md` for `0.3.0`.
   - [x] Tag `v0.3.0` and push to trigger `.github/workflows/release.yml` Windows & macOS builds.
