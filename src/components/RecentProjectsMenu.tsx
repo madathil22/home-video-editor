@@ -87,7 +87,7 @@ export default function RecentProjectsMenu({
                      border border-edge shadow-[0_22px_50px_-12px_rgba(0,0,0,0.92),0_0_32px_-12px_rgba(34,211,238,0.28)]
                      overflow-hidden z-50 animate-fade-in-up"
         >
-          <div className="h-[2px] w-full bg-gradient-to-r from-cyan-400 via-sky-500 to-violet-500" />
+          <div className="h-[2px] w-full bg-cyan-500/60" />
           <div className="flex items-center justify-between px-3 py-2 border-b border-edge bg-panelAlt/50">
             <div className="flex items-center gap-1.5">
               <ClockIcon className="w-3.5 h-3.5 text-cyan-400" />
@@ -109,8 +109,8 @@ export default function RecentProjectsMenu({
           {recentProjects.length === 0 ? (
             <div className="px-4 py-6 text-center space-y-1.5">
               <div className="text-xs font-medium text-slate-300">No recent projects yet</div>
-              <p className="text-[11px] text-slate-500">
-                Saved or opened <span className="font-mono text-slate-400">.hveproj</span> trips
+              <p className="text-[11px] text-slate-400">
+                Saved or opened <span className="font-mono text-slate-300">.hveproj</span> trips
                 appear here for one-click access.
               </p>
             </div>
@@ -153,12 +153,12 @@ export default function RecentProjectsMenu({
                             {entry.name}
                           </span>
                           {isCurrent && (
-                            <span className="px-1.5 py-0.2 rounded-full bg-cyan-500/15 border border-cyan-400/30 text-[9px] font-medium text-cyan-300 shrink-0">
+                            <span className="px-1.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/30 text-[10px] font-medium text-cyan-300 shrink-0">
                               Open
                             </span>
                           )}
                         </div>
-                        <div className="text-[10px] text-slate-500 truncate font-mono mt-0.5">
+                        <div className="text-[10px] text-slate-400 truncate font-mono mt-0.5">
                           {parentDir || entry.path}
                         </div>
                         <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5">
@@ -167,7 +167,7 @@ export default function RecentProjectsMenu({
                           </span>
                           {when && (
                             <>
-                              <span className="text-slate-600">·</span>
+                              <span className="text-slate-400">·</span>
                               <span>{when}</span>
                             </>
                           )}
@@ -176,13 +176,14 @@ export default function RecentProjectsMenu({
                     </button>
                     <button
                       type="button"
-                      className="p-1 rounded-md text-slate-500 opacity-0 group-hover:opacity-100
-                                 hover:text-rose-300 hover:bg-rose-500/10 transition-all shrink-0"
+                      className="p-1.5 rounded-md text-slate-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100
+                                 hover:text-rose-300 hover:bg-rose-500/10 transition-colors shrink-0"
                       onClick={(e) => {
                         e.stopPropagation();
                         onRemoveRecent(entry.path);
                       }}
                       title="Remove from recent projects"
+                      aria-label={`Remove ${entry.name} from recent projects`}
                     >
                       <XIcon className="w-3.5 h-3.5" />
                     </button>

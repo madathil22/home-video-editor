@@ -34,7 +34,7 @@ export default function TransitionBar() {
   const disabled = boundaryCount === 0;
 
   return (
-    <div className="flex items-center gap-2.5 px-3.5 py-2 border-y border-edge bg-panel/90 backdrop-blur-md shrink-0">
+    <div className="flex items-center gap-2.5 px-3.5 py-2 border-y border-edge bg-panel shrink-0">
       <div className="flex items-center gap-1.5 shrink-0">
         <WandIcon className="w-3.5 h-3.5 text-violet-400" />
         <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">

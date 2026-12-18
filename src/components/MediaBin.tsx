@@ -182,7 +182,7 @@ export default function MediaBin() {
               <FilmIcon className="w-5 h-5" />
             </div>
             <div className="text-xs font-medium text-slate-300">No media imported</div>
-            <div className="text-[11px] text-slate-500 leading-relaxed">
+            <div className="text-[11px] text-slate-400 leading-relaxed">
               Drop video or photo files anywhere here, or use the buttons above.
             </div>
           </div>
@@ -215,18 +215,18 @@ export default function MediaBin() {
                     alt=""
                   />
                 ) : (
-                  <div className="w-full h-full grid place-items-center text-[10px] text-slate-600">
+                  <div className="w-full h-full grid place-items-center text-[10px] text-slate-400">
                     {status === "working" ? "…" : "—"}
                   </div>
                 )}
                 {used > 0 && (
-                  <div className="absolute top-0.5 left-0.5 bg-gradient-to-r from-cyan-500 to-violet-600
-                                  text-white text-[9px] font-semibold px-1.5 rounded-full leading-4 shadow">
+                  <div className="absolute top-0.5 left-0.5 bg-cyan-700
+                                  text-white text-[10px] font-semibold px-1.5 rounded-full leading-4 shadow">
                     {used}×
                   </div>
                 )}
-                <div className="absolute bottom-0.5 right-0.5 bg-black/75 backdrop-blur-sm
-                                text-[9px] font-mono text-slate-200 px-1 rounded">
+                <div className="absolute bottom-0.5 right-0.5 bg-black/80
+                                text-[10px] font-mono text-slate-200 px-1 rounded">
                   {formatTime(m.duration)}
                 </div>
               </div>
@@ -263,18 +263,19 @@ export default function MediaBin() {
                   />
                   {status === "done" && <span className="text-emerald-400">ready</span>}
                   {status === "working" && <span className="text-amber-300">preparing…</span>}
-                  {status === "pending" && <span className="text-slate-500">queued</span>}
+                  {status === "pending" && <span className="text-slate-400">queued</span>}
                   {status === "error" && <span className="text-rose-400">preview failed</span>}
                   {m.kind !== "image" && !m.hasAudio && (
-                    <span className="text-slate-500 bg-white/5 px-1 rounded">muted</span>
+                    <span className="text-slate-400 bg-white/5 px-1 rounded">muted</span>
                   )}
                 </div>
               </div>
 
               <button
-                className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400
-                           p-0.5 rounded transition-all self-start"
+                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-slate-400 hover:text-rose-400
+                           p-1 rounded transition-colors self-start"
                 title="Remove from project"
+                aria-label={`Remove ${m.fileName} from project`}
                 onClick={(e) => {
                   e.stopPropagation();
                   removeMedia(m.id);

@@ -554,7 +554,7 @@ export default function PreviewPlayer() {
                   <FilmIcon className="w-6 h-6" />
                 </div>
                 <div className="text-sm font-medium text-slate-200">Your stage is ready</div>
-                <div className="text-xs text-slate-500">
+                <div className="text-xs text-slate-400">
                   Drag clips or photos from the Media Bin, or add a Title Slide to get started
                 </div>
               </div>

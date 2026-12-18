@@ -292,13 +292,13 @@ export default function Timeline() {
           </kbd>
         </button>
         <div className="flex-1" />
-        <div className="hidden sm:flex items-center gap-1 text-[10px] text-slate-500">
-          <kbd className="px-1.5 py-0.5 rounded bg-panelAlt border border-edge font-mono text-slate-400">
+        <div className="hidden sm:flex items-center gap-1 text-[10px] text-slate-400">
+          <kbd className="px-1.5 py-0.5 rounded bg-panelAlt border border-edge font-mono text-slate-300">
             Ctrl+Scroll
           </kbd>
           <span>zoom</span>
         </div>
-        <ZoomOutIcon className="w-3.5 h-3.5 text-slate-500" />
+        <ZoomOutIcon className="w-3.5 h-3.5 text-slate-400" />
         <input
           type="range"
           min={4}
@@ -306,9 +306,10 @@ export default function Timeline() {
           step={1}
           value={zoom}
           onChange={(e) => setZoom(Number(e.target.value))}
+          aria-label="Timeline zoom"
           className="w-28"
         />
-        <ZoomInIcon className="w-3.5 h-3.5 text-slate-500" />
+        <ZoomInIcon className="w-3.5 h-3.5 text-slate-400" />
       </div>
 
       <div
@@ -340,7 +341,7 @@ export default function Timeline() {
           >
             {project.timeline.length === 0 && (
               <div className="absolute inset-0 mx-3 rounded-xl border border-dashed border-edge/80
-                              bg-panelAlt/25 grid place-items-center text-slate-500 text-xs">
+                              bg-panelAlt/25 grid place-items-center text-slate-400 text-xs">
                 Drag clips here from the Media Bin to start building your video.
               </div>
             )}
@@ -404,13 +405,34 @@ export default function Timeline() {
           >
             <div
               role="slider"
+              tabIndex={0}
               aria-label="Playhead scrubber"
               aria-valuemin={0}
               aria-valuemax={Math.round(resolved.totalDuration * 100) / 100}
               aria-valuenow={Math.round(playhead * 100) / 100}
-              title="Drag to scrub timeline"
+              title="Drag to scrub timeline (or use arrow keys)"
               onMouseDown={startScrubFromHandle}
-              className="pointer-events-auto cursor-ew-resize group w-6 h-6 -ml-[11.25px] -mt-0.5 flex items-start justify-center pt-0.5"
+              onKeyDown={(e) => {
+                const step = e.shiftKey ? 1 : 1 / Math.max(1, project.settings.fps);
+                if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  setPlaying(false);
+                  setPlayhead(Math.max(0, playhead - step));
+                } else if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  setPlaying(false);
+                  setPlayhead(Math.min(resolved.totalDuration, playhead + step));
+                } else if (e.key === "Home") {
+                  e.preventDefault();
+                  setPlaying(false);
+                  setPlayhead(0);
+                } else if (e.key === "End") {
+                  e.preventDefault();
+                  setPlaying(false);
+                  setPlayhead(resolved.totalDuration);
+                }
+              }}
+              className="pointer-events-auto cursor-ew-resize group w-6 h-6 -ml-[11.25px] -mt-0.5 flex items-start justify-center pt-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
             >
               <div
                 className={`w-3 h-3 bg-rose-500 rotate-45 rounded-[2px] border border-rose-200/80 shadow-neon-rose transition-transform ${

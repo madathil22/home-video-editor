@@ -18,10 +18,6 @@ export default {
         "neon-emerald": "0 0 16px -4px rgba(52, 211, 153, 0.5)",
       },
       keyframes: {
-        shimmer: {
-          "0%": { transform: "translateX(-100%)" },
-          "100%": { transform: "translateX(200%)" },
-        },
         fadeInUp: {
           "0%": { opacity: "0", transform: "translateY(8px) scale(0.98)" },
           "100%": { opacity: "1", transform: "translateY(0) scale(1)" },
@@ -32,7 +28,6 @@ export default {
         },
       },
       animation: {
-        shimmer: "shimmer 2.2s linear infinite",
         "fade-in-up": "fadeInUp 0.2s cubic-bezier(0.16, 1, 0.3, 1)",
         "glow-pulse": "glowPulse 2.4s ease-in-out infinite",
       },

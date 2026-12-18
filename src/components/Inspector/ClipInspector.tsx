@@ -266,7 +266,7 @@ export default function ClipInspector() {
         </div>
         <div className="text-[10px] font-mono text-slate-400">
           {media ? `${media.width}×${media.height} · ${media.fps.toFixed(2)} fps · ` : ""}
-          src {formatTime(media?.duration ?? 0)}
+          Original {formatTime(media?.duration ?? 0)}
         </div>
       </div>
 
@@ -308,10 +308,10 @@ export default function ClipInspector() {
                 key={preset}
                 type="button"
                 onClick={() => setClipSpeed(clip.id, preset)}
-                className={`py-1 rounded-md text-[11px] font-mono font-medium border transition-all ${
+                className={`py-1 rounded-md text-[11px] font-mono font-medium border transition-colors ${
                   active
-                    ? "bg-gradient-to-r from-cyan-500/25 to-violet-500/25 border-cyan-400/70 text-cyan-200 shadow-neon-cyan"
-                    : "bg-panelAlt/70 border-edge text-slate-400 hover:text-slate-200 hover:border-slate-600"
+                    ? "bg-cyan-700/35 border-cyan-400/70 text-cyan-200"
+                    : "bg-panelAlt/70 border-edge text-slate-400 hover:text-slate-200 hover:border-slate-500"
                 }`}
               >
                 {preset}×

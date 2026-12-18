@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useEditor } from "@/state/projectStore";
 import { SLIDE_PRESETS, type SlidePlacement } from "@/lib/visual";
 import {
@@ -21,6 +21,17 @@ export default function SlideModal({ onClose }: { onClose: () => void }) {
   const [fadeIn, setFadeIn] = useState(SLIDE_PRESETS[0].config.fadeIn);
   const [fadeOut, setFadeOut] = useState(SLIDE_PRESETS[0].config.fadeOut);
   const [placement, setPlacement] = useState<SlidePlacement>(SLIDE_PRESETS[0].placement);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   const applyPreset = (presetId: string) => {
     const preset = SLIDE_PRESETS.find((p) => p.id === presetId);
@@ -64,21 +75,26 @@ export default function SlideModal({ onClose }: { onClose: () => void }) {
       }}
     >
       <form
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="slide-modal-title"
         onSubmit={submit}
         className="w-[560px] max-h-full overflow-y-auto bg-panel/95 backdrop-blur-xl border border-edge
-                   rounded-2xl shadow-[0_25px_70px_-15px_rgba(0,0,0,0.95),0_0_50px_-18px_rgba(34,211,238,0.28)]
+                   rounded-2xl shadow-[0_25px_70px_-15px_rgba(0,0,0,0.95)]
                    animate-fade-in-up"
       >
-        <div className="h-[2px] w-full bg-gradient-to-r from-cyan-400 via-sky-500 to-violet-500" />
+        <div className="h-[2px] w-full bg-cyan-500/70" />
 
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-edge">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400 to-violet-600
-                            grid place-items-center text-white shadow-neon-cyan">
+            <div className="w-8 h-8 rounded-lg bg-cyan-700/35 border border-cyan-400/40
+                            grid place-items-center text-cyan-200">
               <SlideIcon className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-white leading-tight">Add Slide</h2>
+              <h2 id="slide-modal-title" className="text-sm font-semibold text-white leading-tight">
+                Add Slide
+              </h2>
               <p className="text-[11px] text-slate-400">
                 Title screen, chapter divider, or ending credits
               </p>
@@ -88,7 +104,8 @@ export default function SlideModal({ onClose }: { onClose: () => void }) {
             type="button"
             className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
             onClick={onClose}
-            title="Close"
+            title="Close (Esc)"
+            aria-label="Close slide dialog"
           >
             <XIcon className="w-4 h-4" />
           </button>
@@ -106,10 +123,10 @@ export default function SlideModal({ onClose }: { onClose: () => void }) {
                     key={preset.id}
                     type="button"
                     onClick={() => applyPreset(preset.id)}
-                    className={`text-left p-2.5 rounded-xl border transition-all duration-150 ${
+                    className={`text-left p-2.5 rounded-xl border transition-colors duration-150 ${
                       active
-                        ? "border-cyan-400 bg-gradient-to-br from-cyan-500/15 to-violet-500/15 shadow-neon-cyan text-white"
-                        : "border-edge bg-panelAlt/60 hover:border-slate-600 text-slate-300"
+                        ? "border-cyan-400 bg-cyan-500/15 text-white"
+                        : "border-edge bg-panelAlt/60 hover:border-slate-500 text-slate-300"
                     }`}
                   >
                     <div className="text-xs font-semibold leading-tight">{preset.label}</div>

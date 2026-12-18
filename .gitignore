@@ -15,3 +15,6 @@ big/
 
 # Updater signing key — must never be committed
 *.key
+
+# Local AI agent skills (third-party references stay machine-local)
+.agents/

@@ -24,7 +24,7 @@ export default function Inspector() {
       {!hasSelection && (
         <Section
           title="Selection"
-          icon={<SlidersIcon className="w-3.5 h-3.5 text-slate-500" />}
+          icon={<SlidersIcon className="w-3.5 h-3.5 text-slate-400" />}
         >
           <div className="rounded-xl bg-panelAlt/50 border border-edge/80 p-3 flex gap-2.5 items-start">
             <InfoIcon className="w-4 h-4 text-cyan-400/80 mt-0.5" />
@@ -44,23 +44,23 @@ export default function Inspector() {
       >
         <div className="grid grid-cols-2 gap-1.5">
           <div className="rounded-lg bg-panelAlt/70 border border-edge/80 px-2.5 py-1.5">
-            <div className="text-[9px] uppercase tracking-wider text-slate-500">Resolution</div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400">Resolution</div>
             <div className="text-xs font-mono text-slate-200 tabular-nums">
               {settings.width}×{settings.height}
             </div>
           </div>
           <div className="rounded-lg bg-panelAlt/70 border border-edge/80 px-2.5 py-1.5">
-            <div className="text-[9px] uppercase tracking-wider text-slate-500">Frame rate</div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400">Frame rate</div>
             <div className="text-xs font-mono text-slate-200 tabular-nums">{settings.fps} fps</div>
           </div>
           <div className="rounded-lg bg-panelAlt/70 border border-edge/80 px-2.5 py-1.5">
-            <div className="text-[9px] uppercase tracking-wider text-slate-500">Clips</div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400">Clips</div>
             <div className="text-xs font-mono text-slate-200 tabular-nums">
               {resolved.clips.length}
             </div>
           </div>
           <div className="rounded-lg bg-panelAlt/70 border border-edge/80 px-2.5 py-1.5">
-            <div className="text-[9px] uppercase tracking-wider text-slate-500">Length</div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400">Length</div>
             <div className="text-xs font-mono text-cyan-300 tabular-nums">
               {formatTime(resolved.totalDuration)}
             </div>
@@ -73,7 +73,7 @@ export default function Inspector() {
             onChange={setNormalizeAudio}
             label="Even out audio"
           />
-          <p className="text-[10px] text-slate-500 mt-1 leading-snug">
+          <p className="text-[10px] text-slate-400 mt-1 leading-snug">
             Auto-level quiet voices and loud wind or waterfalls on export.
           </p>
         </div>
@@ -110,13 +110,13 @@ export default function Inspector() {
                 ? "GPU encoding ready (NVENC)"
                 : caps.videotoolboxH264
                   ? "GPU encoding ready (VideoToolbox)"
-                  : "CPU encoding (libx264) — slower"
+                  : "Software encoding (CPU) — slower"
               : "Checking encoder…"}
           </span>
         </div>
 
         {caps?.nvencError && (
-          <div className="text-[10px] text-slate-500 leading-snug">{caps.nvencError}</div>
+          <div className="text-[10px] text-slate-400 leading-snug">{caps.nvencError}</div>
         )}
       </Section>
     </div>

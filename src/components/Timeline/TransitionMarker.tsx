@@ -45,11 +45,11 @@ export default function TransitionMarker({
 
   return (
     <div
-      className={`absolute top-0 h-full cursor-pointer z-30 border-x backdrop-blur-[1px] transition-all
-                  bg-[repeating-linear-gradient(45deg,rgba(34,211,238,0.28)_0_6px,rgba(168,85,247,0.22)_6px_12px)]
+      className={`absolute top-0 h-full cursor-pointer z-30 border-x transition-colors
+                  bg-[repeating-linear-gradient(45deg,rgba(34,211,238,0.22)_0_6px,rgba(14,116,144,0.22)_6px_12px)]
                   ${
                     selected
-                      ? "border-cyan-300 ring-1 ring-cyan-400 shadow-neon-cyan"
+                      ? "border-cyan-300 ring-1 ring-cyan-400"
                       : "border-cyan-400/45 hover:border-cyan-300"
                   }`}
       style={{ left: next.start * zoom, width }}
@@ -65,7 +65,7 @@ export default function TransitionMarker({
     >
       {!narrow && (
         <div className="absolute inset-0 grid place-items-center px-1">
-          <span className="text-[9px] font-medium text-cyan-100 bg-panel/80 border border-cyan-300/30
+          <span className="text-[10px] font-medium text-cyan-100 bg-panel/95 border border-cyan-300/35
                            rounded-full px-1.5 py-0.5 truncate max-w-full shadow">
             {boundary.transition.kind}
           </span>

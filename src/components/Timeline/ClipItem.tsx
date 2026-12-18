@@ -93,13 +93,13 @@ export default function ClipItem({
 
       <div className="absolute inset-x-0 bottom-1 px-1.5 flex items-center justify-between gap-1">
         <div className="flex items-center gap-1 min-w-0">
-          <span className="px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-sm text-[10px] font-mono text-slate-200 tabular-nums">
+          <span className="px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono text-slate-200 tabular-nums">
             {formatTime(layout.duration)}
           </span>
           {!slide && !isImage && (clip.speed ?? 1) !== 1 && (
             <span
-              className="px-1.5 py-0.5 rounded bg-violet-500/75 border border-violet-300/40
-                         backdrop-blur-sm text-[10px] font-mono font-semibold text-white tabular-nums"
+              className="px-1.5 py-0.5 rounded bg-cyan-800/90 border border-cyan-400/40
+                         text-[10px] font-mono font-semibold text-white tabular-nums"
               title={`Playback speed ${clip.speed}×`}
             >
               {clip.speed}×
@@ -107,30 +107,37 @@ export default function ClipItem({
           )}
         </div>
         {!narrow && slide && (
-          <span className="px-1.5 py-0.5 rounded bg-black/55 backdrop-blur-sm text-[9px] font-semibold uppercase tracking-wider text-sky-300">
+          <span className="px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-semibold uppercase tracking-wider text-sky-300">
             Slide
           </span>
         )}
         {!narrow && isImage && (
-          <span className="px-1.5 py-0.5 rounded bg-black/55 backdrop-blur-sm text-[9px] font-semibold uppercase tracking-wider text-violet-300">
+          <span className="px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-semibold uppercase tracking-wider text-violet-300">
             {clip.kenBurns ? "Zoom" : "Photo"}
           </span>
         )}
         {!narrow && !slide && !isImage && (
           <button
             data-handle="mute"
-            className={`p-1 rounded bg-black/55 backdrop-blur-sm transition-colors ${
+            className={`p-1.5 rounded bg-black/75 transition-colors ${
               clip.muted
                 ? "text-rose-400 hover:text-rose-300"
                 : media?.hasAudio
                   ? "text-slate-300 hover:text-cyan-300"
-                  : "text-slate-600"
+                  : "text-slate-400"
             }`}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               onToggleMute();
             }}
+            aria-label={
+              clip.muted
+                ? "Unmute clip audio"
+                : media?.hasAudio
+                  ? "Mute clip audio"
+                  : "No audio stream"
+            }
             title={
               clip.muted
                 ? "Clip audio is muted"
@@ -151,27 +158,27 @@ export default function ClipItem({
       {/* Trim handles */}
       <div
         data-handle="in"
-        className="group/handle absolute left-0 top-0 h-full w-2.5 cursor-ew-resize
-                   hover:bg-cyan-400/25 active:bg-cyan-400/45 grid place-items-center transition-colors"
+        className="group/handle absolute left-0 top-0 h-full w-4 cursor-ew-resize
+                   hover:bg-cyan-400/25 active:bg-cyan-400/40 flex items-center justify-start pl-1 transition-colors"
         onMouseDown={(e) => {
           e.stopPropagation();
           onStartTrim("in", e);
         }}
         title="Drag to trim the start"
       >
-        <span className="w-0.5 h-6 rounded-full bg-white/25 group-hover/handle:bg-cyan-300 transition-colors" />
+        <span className="w-0.5 h-6 rounded-full bg-white/30 group-hover/handle:bg-cyan-300 transition-colors" />
       </div>
       <div
         data-handle="out"
-        className="group/handle absolute right-0 top-0 h-full w-2.5 cursor-ew-resize
-                   hover:bg-cyan-400/25 active:bg-cyan-400/45 grid place-items-center transition-colors"
+        className="group/handle absolute right-0 top-0 h-full w-4 cursor-ew-resize
+                   hover:bg-cyan-400/25 active:bg-cyan-400/40 flex items-center justify-end pr-1 transition-colors"
         onMouseDown={(e) => {
           e.stopPropagation();
           onStartTrim("out", e);
         }}
         title="Drag to trim the end"
       >
-        <span className="w-0.5 h-6 rounded-full bg-white/25 group-hover/handle:bg-cyan-300 transition-colors" />
+        <span className="w-0.5 h-6 rounded-full bg-white/30 group-hover/handle:bg-cyan-300 transition-colors" />
       </div>
     </div>
   );

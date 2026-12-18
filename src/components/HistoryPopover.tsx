@@ -79,6 +79,7 @@ export default function HistoryPopover() {
         onClick={undo}
         disabled={!canUndo}
         title={canUndo ? `Undo: ${historyLabel} (Ctrl+Z)` : "Undo (Ctrl+Z)"}
+        aria-label={canUndo ? `Undo: ${historyLabel}` : "Undo"}
       >
         <UndoIcon className="w-3.5 h-3.5" />
       </button>
@@ -89,6 +90,7 @@ export default function HistoryPopover() {
         onClick={redo}
         disabled={!canRedo}
         title={canRedo ? `Redo: ${future[0].label} (Ctrl+Shift+Z)` : "Redo (Ctrl+Shift+Z)"}
+        aria-label={canRedo ? `Redo: ${future[0].label}` : "Redo"}
       >
         <RedoIcon className="w-3.5 h-3.5" />
       </button>
@@ -102,6 +104,7 @@ export default function HistoryPopover() {
         }`}
         onClick={() => setOpen((v) => !v)}
         title="Edit history — inspect and jump to any previous state"
+        aria-label="Edit history"
         aria-expanded={open}
       >
         <HistoryIcon className="w-3.5 h-3.5" />
@@ -118,7 +121,7 @@ export default function HistoryPopover() {
                      border border-edge shadow-[0_20px_50px_-12px_rgba(0,0,0,0.9),0_0_32px_-12px_rgba(34,211,238,0.28)]
                      overflow-hidden z-50 animate-fade-in-up"
         >
-          <div className="h-[2px] w-full bg-gradient-to-r from-cyan-400 via-sky-500 to-violet-500" />
+          <div className="h-[2px] w-full bg-cyan-500/60" />
           <div className="px-3 py-2 border-b border-edge flex items-center justify-between">
             <div className="flex items-center gap-1.5">
               <HistoryIcon className="w-3.5 h-3.5 text-cyan-400" />
@@ -140,34 +143,34 @@ export default function HistoryPopover() {
                   key={`${item.index}-${item.timestamp}`}
                   type="button"
                   onClick={() => jumpToHistory(item.index)}
-                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition-all ${
+                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left transition-colors ${
                     isCurrent
-                      ? "bg-gradient-to-r from-cyan-500/20 to-violet-500/15 border border-cyan-400/40 text-white"
+                      ? "bg-cyan-500/15 border border-cyan-400/40 text-white"
                       : isFuture
-                        ? "text-slate-500 hover:text-slate-200 hover:bg-white/[0.05] border border-transparent"
+                        ? "text-slate-400 hover:text-slate-200 hover:bg-white/[0.05] border border-transparent"
                         : "text-slate-300 hover:text-white hover:bg-white/[0.06] border border-transparent"
                   }`}
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                       isCurrent
-                        ? "bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.95)]"
+                        ? "bg-cyan-400"
                         : isFuture
-                          ? "bg-slate-600"
-                          : "bg-violet-400/70"
+                          ? "bg-slate-500"
+                          : "bg-slate-400/70"
                     }`}
                   />
                   <span className={`flex-1 truncate text-xs ${isCurrent ? "font-semibold" : ""}`}>
                     {item.label}
                   </span>
                   {isCurrent ? (
-                    <span className="px-1.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/30 text-[9px] font-semibold uppercase tracking-wide text-cyan-200 shrink-0">
+                    <span className="px-1.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/30 text-[10px] font-semibold uppercase tracking-wide text-cyan-200 shrink-0">
                       Current
                     </span>
                   ) : isFuture ? (
-                    <span className="text-[10px] font-mono text-slate-500 shrink-0">Redo</span>
+                    <span className="text-[10px] font-mono text-slate-400 shrink-0">Redo</span>
                   ) : (
-                    <span className="text-[10px] font-mono text-slate-500 tabular-nums shrink-0">
+                    <span className="text-[10px] font-mono text-slate-400 tabular-nums shrink-0">
                       {formatClock(item.timestamp)}
                     </span>
                   )}

@@ -67,7 +67,7 @@ export default function MusicStrip({
           />
         )}
         <div className="absolute left-2 top-1/2 -translate-y-1/2 flex items-center gap-1.5
-                        px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-sm border border-emerald-400/25
+                        px-2 py-0.5 rounded-full bg-black/75 border border-emerald-400/25
                         text-[11px] font-medium text-emerald-100 max-w-[calc(100%-16px)]">
           <MusicIcon className="w-3 h-3 text-emerald-400" />
           <span className="truncate">{music.fileName}</span>

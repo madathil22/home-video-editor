@@ -14,7 +14,7 @@ export function Section({
       <div className="flex items-center justify-between mb-2.5">
         <div className="flex items-center gap-1.5">
           {icon}
-          <h3 className="text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+          <h3 className="text-[11px] font-semibold uppercase tracking-widest text-slate-400">
             {title}
           </h3>
         </div>
@@ -64,7 +64,7 @@ export function NumberField({
         }}
       />
       {suffix && (
-        <span className="text-[10px] font-mono text-slate-500 shrink-0">{suffix}</span>
+        <span className="text-[10px] font-mono text-slate-400 shrink-0">{suffix}</span>
       )}
     </div>
   );
@@ -129,13 +129,14 @@ export function Toggle({
           checked={checked}
           disabled={disabled}
           onChange={(e) => onChange(e.target.checked)}
-          className="sr-only"
+          className="sr-only peer"
         />
         <span
-          className={`w-8 h-[18px] rounded-full border transition-all duration-150 flex items-center px-0.5 ${
+          className={`w-8 h-[18px] rounded-full border transition-colors duration-150 flex items-center px-0.5
+            peer-focus-visible:ring-2 peer-focus-visible:ring-cyan-400 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-panel ${
             checked
-              ? "bg-gradient-to-r from-cyan-500 to-violet-500 border-cyan-300/40 shadow-neon-cyan"
-              : "bg-slate-800 border-edge"
+              ? "bg-cyan-600 border-cyan-400/50"
+              : "bg-slate-800 border-slate-600"
           }`}
         >
           <span

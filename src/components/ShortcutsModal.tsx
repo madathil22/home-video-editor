@@ -66,23 +66,28 @@ export default function ShortcutsModal({ onClose }: { onClose: () => void }) {
       }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="shortcuts-modal-title"
         className="w-[540px] max-w-full max-h-full overflow-y-auto bg-panel/95 backdrop-blur-xl
                    border border-edge rounded-2xl
-                   shadow-[0_25px_70px_-15px_rgba(0,0,0,0.95),0_0_50px_-18px_rgba(34,211,238,0.28)]
+                   shadow-[0_25px_70px_-15px_rgba(0,0,0,0.95)]
                    animate-fade-in-up"
       >
-        <div className="h-[2px] w-full bg-gradient-to-r from-cyan-400 via-sky-500 to-violet-500" />
+        <div className="h-[2px] w-full bg-cyan-500/70" />
 
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-edge">
           <div className="flex items-center gap-2.5">
             <div
-              className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400 to-violet-600
-                         grid place-items-center text-white shadow-neon-cyan"
+              className="w-8 h-8 rounded-lg bg-cyan-700/35 border border-cyan-400/40
+                         grid place-items-center text-cyan-200"
             >
               <KeyboardIcon className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-white leading-tight">Keyboard Shortcuts</h2>
+              <h2 id="shortcuts-modal-title" className="text-sm font-semibold text-white leading-tight">
+                Keyboard Shortcuts
+              </h2>
               <p className="text-[11px] text-slate-400">
                 Fast editing controls across playback, timeline &amp; export
               </p>
@@ -93,6 +98,7 @@ export default function ShortcutsModal({ onClose }: { onClose: () => void }) {
             className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
             onClick={onClose}
             title="Close (Esc)"
+            aria-label="Close keyboard shortcuts"
           >
             <XIcon className="w-4 h-4" />
           </button>
@@ -113,7 +119,7 @@ export default function ShortcutsModal({ onClose }: { onClose: () => void }) {
                       {item.keys.map((k, idx) => (
                         <span key={`${k}-${idx}`} className="inline-flex items-center gap-1">
                           {idx > 0 && item.separator && (
-                            <span className="text-[10px] text-slate-600">{item.separator}</span>
+                            <span className="text-[10px] text-slate-400">{item.separator}</span>
                           )}
                           <kbd
                             className="px-1.5 py-0.5 rounded-md bg-panelAlt border border-edge

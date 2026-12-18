@@ -42,7 +42,7 @@ export default function TransitionInspector() {
             <span>Use default</span>
           </button>
         ) : (
-          <span className="px-1.5 py-0.5 rounded bg-panelAlt text-[10px] text-slate-500">
+          <span className="px-1.5 py-0.5 rounded bg-panelAlt text-[10px] text-slate-400">
             default
           </span>
         )

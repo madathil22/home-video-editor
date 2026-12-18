@@ -121,7 +121,7 @@ export default function App() {
   }, [store]);
 
   useEffect(() => {
-    if (!toast) return;
+    if (!toast || toast.kind === "error") return;
     const id = setTimeout(dismissToast, 6000);
     return () => clearTimeout(id);
   }, [toast, dismissToast]);
@@ -582,16 +582,15 @@ export default function App() {
           <span>Save</span>
         </button>
         <button
-          className="btn-primary text-xs group"
+          className="btn-primary text-xs"
           onClick={() => setShowExport(true)}
           title="Export video (Ctrl+E)"
         >
-          <span className="pointer-events-none absolute inset-0 w-1/2 bg-gradient-to-r from-transparent via-white/25 to-transparent -translate-x-full group-hover:animate-shimmer" />
           <RocketIcon className="w-3.5 h-3.5" />
           <span>Export</span>
         </button>
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-cyan-400/45 to-violet-500/45" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-edge" />
       </header>
 
       {availableUpdate && (
@@ -644,7 +643,7 @@ export default function App() {
       )}
 
       <div className="flex-1 flex min-h-0">
-        <div className="w-64 shrink-0 border-r border-edge bg-panel/70">
+        <div className="w-56 xl:w-64 shrink-0 border-r border-edge bg-panel/70">
           <MediaBin />
         </div>
 
@@ -653,12 +652,12 @@ export default function App() {
             <PreviewPlayer />
           </div>
           <TransitionBar />
-          <div className="h-[256px] shrink-0 border-t border-edge">
+          <div className="h-[224px] xl:h-[256px] shrink-0 border-t border-edge">
             <Timeline />
           </div>
         </div>
 
-        <div className="w-72 shrink-0 border-l border-edge bg-panel/70">
+        <div className="w-64 xl:w-72 shrink-0 border-l border-edge bg-panel/70">
           <Inspector />
         </div>
       </div>
@@ -680,20 +679,29 @@ export default function App() {
 
       {toast && (
         <div
-          className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 rounded-full
-                      backdrop-blur-md shadow-2xl text-xs font-medium cursor-pointer animate-fade-in-up ${
+          role={toast.kind === "error" ? "alert" : "status"}
+          aria-live={toast.kind === "error" ? "assertive" : "polite"}
+          className={`fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 pl-4 pr-2.5 py-2 rounded-full
+                      backdrop-blur-md shadow-2xl text-xs font-medium animate-fade-in-up ${
                         toast.kind === "error"
-                          ? "bg-rose-950/90 border border-rose-500/50 text-rose-100 shadow-[0_0_24px_-4px_rgba(244,63,94,0.55)]"
-                          : "bg-panel/90 border border-cyan-400/40 text-slate-100 shadow-neon-cyan"
+                          ? "bg-rose-950/95 border border-rose-500/60 text-rose-100"
+                          : "bg-panel/95 border border-cyan-400/45 text-slate-100"
                       }`}
-          onClick={dismissToast}
         >
           {toast.kind === "error" ? (
-            <AlertCircleIcon className="w-4 h-4 text-rose-400" />
+            <AlertCircleIcon className="w-4 h-4 text-rose-400 shrink-0" />
           ) : (
-            <SparklesIcon className="w-4 h-4 text-cyan-400" />
+            <SparklesIcon className="w-4 h-4 text-cyan-400 shrink-0" />
           )}
           <span>{toast.message}</span>
+          <button
+            type="button"
+            onClick={dismissToast}
+            aria-label="Dismiss notification"
+            className="p-1 rounded-full text-slate-300 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+          >
+            <XIcon className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 

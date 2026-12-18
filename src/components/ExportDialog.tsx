@@ -242,12 +242,18 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
   }, [resolved.clips.length, settings.outputPath]);
 
   const busy = phase === "running";
-  const isHw = plan
-    ? plan.hardware
-    : Boolean(caps?.nvencH264 || caps?.videotoolboxH264);
-  const isVideoToolbox = plan
-    ? plan.encoder.includes("videotoolbox")
-    : Boolean(!caps?.nvencH264 && caps?.videotoolboxH264);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onClose]);
+
   const activeTargetId = matchExportTarget(settings);
   const estimatedSize = formatEstimatedSize(
     resolved.totalDuration,
@@ -280,53 +286,51 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
     {
       id: "fast",
       title: "Fast",
-      subtitle: isVideoToolbox
-        ? "VT speed · Quickest"
-        : isHw
-          ? "p4 · Quickest"
-          : "veryfast · Quickest",
+      subtitle: "Fastest export",
       icon: <ZapIcon className="w-4 h-4 text-cyan-400" />,
     },
     {
       id: "balanced",
       title: "Balanced",
-      subtitle: isVideoToolbox
-        ? "VT balanced · Recommended"
-        : isHw
-          ? "p4 HQ · Recommended"
-          : "fast · Recommended",
+      subtitle: "Balanced (recommended)",
       icon: <GaugeIcon className="w-4 h-4 text-sky-400" />,
     },
     {
       id: "quality",
       title: "High quality",
-      subtitle: isVideoToolbox
-        ? "VT lookahead · Maximum"
-        : isHw
-          ? "p6 HQ · Maximum"
-          : "medium · Maximum",
+      subtitle: "Best picture quality",
       icon: <CrownIcon className="w-4 h-4 text-violet-400" />,
     },
   ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm grid place-items-center p-6">
+    <div
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm grid place-items-center p-6"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+    >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="export-dialog-title"
         className="w-[600px] max-h-full overflow-y-auto bg-panel/95 backdrop-blur-xl border border-edge rounded-2xl
-                   shadow-[0_25px_70px_-15px_rgba(0,0,0,0.95),0_0_50px_-18px_rgba(34,211,238,0.28)]
+                   shadow-[0_25px_70px_-15px_rgba(0,0,0,0.95)]
                    animate-fade-in-up"
       >
-        <div className="h-[2px] w-full bg-gradient-to-r from-cyan-400 via-sky-500 to-violet-500" />
+        <div className="h-[2px] w-full bg-cyan-500/70" />
 
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-edge">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-400 to-violet-600
-                            grid place-items-center text-white shadow-neon-cyan">
+            <div className="w-8 h-8 rounded-lg bg-cyan-700/35 border border-cyan-400/40
+                            grid place-items-center text-cyan-200">
               <RocketIcon className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-white leading-tight">Export video</h2>
-              <p className="text-[11px] text-slate-400">Chunked GPU-accelerated MP4 pipeline</p>
+              <h2 id="export-dialog-title" className="text-sm font-semibold text-white leading-tight">
+                Export video
+              </h2>
+              <p className="text-[11px] text-slate-400">Fast multi-part MP4 export</p>
             </div>
           </div>
           <button
@@ -334,7 +338,8 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
                        disabled:opacity-35 disabled:pointer-events-none transition-colors"
             onClick={onClose}
             disabled={busy}
-            title={busy ? "Cancel the export first" : "Close"}
+            title={busy ? "Cancel the export first" : "Close (Esc)"}
+            aria-label="Close export dialog"
           >
             <XIcon className="w-4 h-4" />
           </button>
@@ -361,8 +366,8 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
                     className={`text-left p-2.5 rounded-xl border transition-all duration-150
                                 disabled:opacity-45 disabled:pointer-events-none ${
                                   active
-                                    ? "border-cyan-400 bg-gradient-to-br from-cyan-500/15 to-violet-500/15 shadow-neon-cyan text-white"
-                                    : "border-edge bg-panelAlt/60 hover:border-slate-600 text-slate-300"
+                                    ? "border-cyan-400 bg-cyan-500/15 text-white"
+                                    : "border-edge bg-panelAlt/60 hover:border-slate-500 text-slate-300"
                                 }`}
                   >
                     <div className="flex items-center justify-between mb-1">
@@ -419,8 +424,8 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
                     className={`text-left p-2.5 rounded-xl border transition-all duration-150
                                 disabled:opacity-45 disabled:pointer-events-none ${
                                   active
-                                    ? "border-cyan-400 bg-gradient-to-br from-cyan-500/15 to-violet-500/15 shadow-neon-cyan text-white"
-                                    : "border-edge bg-panelAlt/60 hover:border-slate-600 text-slate-300"
+                                    ? "border-cyan-400 bg-cyan-500/15 text-white"
+                                    : "border-edge bg-panelAlt/60 hover:border-slate-500 text-slate-300"
                                 }`}
                   >
                     <div className="flex items-center justify-between mb-1">
@@ -490,7 +495,7 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
                   value="hevc"
                   disabled={caps ? !caps.nvencHevc && !caps.videotoolboxHevc : false}
                 >
-                  HEVC — smaller file
+                  Smaller files (HEVC)
                 </option>
               </select>
             </label>
@@ -506,6 +511,7 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
                   value={settings.bitrateMbps}
                   disabled={busy}
                   onChange={(e) => patch({ bitrateMbps: Number(e.target.value) })}
+                  aria-label="Target bitrate"
                   className="flex-1"
                 />
                 <span className="px-2 py-0.5 rounded-md bg-[#090c13] border border-edge
@@ -535,7 +541,7 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
               checked={settings.useNvdec}
               disabled={busy}
               onChange={(v) => patch({ useNvdec: v })}
-              label="Decode on GPU (NVDEC) — faster on some systems, slower on others"
+              label="Hardware decoding (experimental — try if export is slow)"
             />
           </div>
 
@@ -558,7 +564,7 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
             {diskSpace && (
               <div className="flex justify-between items-center text-slate-400">
                 <span className="inline-flex items-center gap-1">
-                  <HardDriveIcon className="w-3 h-3 text-slate-500" />
+                  <HardDriveIcon className="w-3 h-3 text-slate-400" />
                   <span>Temp scratch needed</span>
                 </span>
                 <span className="font-mono text-slate-200 tabular-nums">
@@ -590,7 +596,7 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
                   {plan.hardware ? " (GPU)" : " (CPU)"}
                 </span>
               ) : (
-                <span className="text-slate-500">…</span>
+                <span className="text-slate-400">…</span>
               )}
             </div>
             {plan && (
@@ -615,12 +621,9 @@ export default function ExportDialog({ onClose }: { onClose: () => void }) {
             <div className="rounded-xl bg-panelAlt/70 border border-cyan-400/30 p-3 space-y-2">
               <div className="relative h-2.5 rounded-full bg-[#070a12] border border-edge overflow-hidden">
                 <div
-                  className="relative h-full rounded-full bg-gradient-to-r from-cyan-400 via-sky-500 to-violet-500
-                             shadow-neon-cyan transition-[width] duration-200 overflow-hidden"
+                  className="relative h-full rounded-full bg-cyan-500 transition-[width] duration-200"
                   style={{ width: `${pct}%` }}
-                >
-                  <div className="absolute inset-0 w-1/2 bg-gradient-to-r from-transparent via-white/35 to-transparent animate-shimmer" />
-                </div>
+                />
               </div>
               <div className="flex justify-between text-[11px] text-slate-400 font-mono tabular-nums">
                 <span>
